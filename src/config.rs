@@ -3771,6 +3771,31 @@ mod tests {
     }
 
     #[test]
+    fn the_rules_are_lent_rather_than_copied_on_a_day_with_no_raise() {
+        // The promise `child_status` and the routine countdown rely on: an ordinary day costs no
+        // copy of the blocklist and the limits.
+        use std::borrow::Cow;
+        let mut cfg = with_routines(vec![]);
+        cfg.rules.app_limits = [("*roblox*".to_string(), 60)].into();
+        let d = day("2026-12-01");
+        let noon = at("2026-12-01T12:00:00+01:00");
+        let lent = |cfg: &Config, d| matches!(cfg.rules_in_force(noon, d), Cow::Borrowed(_));
+
+        assert!(lent(&cfg, d), "no raise ever given");
+        cfg.app_extra.add(d, LimitKind::App, "*roblox*", 30);
+        assert!(!lent(&cfg, d), "today's raise is applied to a copy");
+        assert!(
+            lent(&cfg, day("2026-12-02")),
+            "yesterday's raise costs nothing today"
+        );
+        cfg.app_extra.clear(d, LimitKind::App, "*roblox*");
+        assert!(
+            lent(&cfg, d),
+            "a raise taken back leaves today's date with nothing to apply"
+        );
+    }
+
+    #[test]
     fn a_raise_reaches_the_same_limit_in_a_routine_while_it_is_in_force() {
         let mut homework = scheduled("Homework", 30, "16:00", "18:00");
         homework.rules.app_limits = [("*roblox*".to_string(), 20)].into();

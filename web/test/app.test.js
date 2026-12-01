@@ -3762,6 +3762,47 @@ test("the history names the limit a raise was given to, and the one set back", (
     "Google Chrome: +30 min",
   );
   assert.equal(app.usageDetail({ event: "app_extra_undone", kind: "group", name: "Games" }), "Games");
+  assert.equal(
+    app.usageDetail({ event: "extra_time_granted", minutes: 30, source: "parent" }),
+    "30 min",
+    "other rows read as they always did",
+  );
+});
+
+test("the raise buttons start enabled, and are held while a raise is on its way", async () => {
+  assert.equal(loadApp().grantingAppExtra, false, "a fresh page can be pressed");
+  let during;
+  const app = loadApp({
+    fetch: async () => {
+      during = app.grantingAppExtra;
+      return okWith({ ok: true });
+    },
+  });
+  app.toast = () => {};
+  app.loadToday = () => {};
+  app.loadUsage = () => {};
+  await app.grantAppExtra("app", "*roblox*", 15);
+  assert.equal(during, true, "a second press cannot land while the first is in flight");
+  assert.equal(app.grantingAppExtra, false);
+});
+
+test("a raise whose answer does not parse still reads as done", async () => {
+  const { app, toasts, reloaded } = appAnswering({
+    ok: true,
+    status: 200,
+    json: async () => {
+      throw new SyntaxError("Unexpected end of JSON input");
+    },
+  });
+  await app.grantAppExtra("group", "Games", 15);
+  assert.deepEqual(toasts, [["Games: +15 min today", "success"]], "not a failure: the raise landed");
+  assert.equal(reloaded.join(","), "today,usage");
+});
+
+test("each raise button names the limit it raises", () => {
+  const app = loadApp();
+  assert.equal(app.moreTodayLabel("group", "Games", 15), "Games: +15 min today");
+  assert.equal(app.moreTodayLabel("app", "chrome.exe", 60), "Google Chrome: +60 min today");
 });
 
 test("a row raised today says by how much and until when; any other row says nothing", () => {

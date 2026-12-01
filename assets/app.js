@@ -4002,6 +4002,9 @@ function app() {
         const r = await this.postJSON(url, body);
         if (r.ok) {
           this.toast(done, "success");
+          // The catch keeps a body that does not parse from reading as a failed raise; what it
+          // returns is never read, since `noteOtherLimit` passes over any empty answer.
+          // Stryker disable next-line ArrowFunction: `undefined` and `{}` both carry no note
           this.noteOtherLimit(await r.json().catch(() => ({})));
           this.loadToday();
           this.loadUsage();

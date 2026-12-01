@@ -7,6 +7,15 @@ A released entry is normally left alone; `git` holds what it said. The one excep
 replaces, because a reader meeting it under a released heading has no way to know a later entry
 retracts it. `0.6.0`'s integration note is the first and so far only case.
 
+## [Unreleased]
+
+### Internal
+
+- **`cross-spawn` 7.1.2 in the web tooling, for CVE-2026-137199** (command injection when spawning
+  batch files on Windows). Nestwatch was not exposed: only Stryker, the mutation-testing tool, pulls
+  it in, it runs on Linux in CI with fixed commands, and none of it ships in `nestwatch.exe`. A
+  lockfile-only update within `execa`'s own range.
+
 ## [0.13.0] — 2026-12-01
 
 ### Added

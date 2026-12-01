@@ -211,7 +211,10 @@ async fn the_save_warning_counts_todays_raise(app: &Router, ck: &str) {
     common::seed_usage(&Usage {
         day: Some(nestwatch::config::today()),
         total_secs: 70 * 60,
+        // Both tallies, as an afternoon of play leaves them: `running_secs` is what a limit set
+        // later starts from, and `per_app_secs` is what the Today card shows as used.
         running_secs: BTreeMap::from([("minecraft.exe".to_string(), 70 * 60)]),
+        per_app_secs: BTreeMap::from([("minecraft.exe".to_string(), 70 * 60)]),
         ..Default::default()
     });
     raise(app, ck, "app", "minecraft.exe", 30).await;
@@ -248,12 +251,14 @@ async fn the_parent_is_told_when_the_daily_limit_ends_first(app: &Router, ck: &s
     assert_eq!(take_back(app, ck, "app", "*roblox*").await, StatusCode::OK);
 
     // 70 minutes used today (seeded above), against a daily limit of `budget` that does `action`.
+    // Minecraft, the other row, has 2 minutes left, so a note read from it instead of from the
+    // raised `*roblox*` row would never fire.
     let day = |budget: u32, action: &str| {
         json!({
             "enabled": true,
             "daily_budget_mins": budget,
             "budget_action": action,
-            "app_limits": { "minecraft.exe": 80, "*roblox*": 60 },
+            "app_limits": { "minecraft.exe": 72, "*roblox*": 60 },
             "app_groups": [{ "name": "Games", "apps": ["game.exe"], "limit_mins": 120 }],
         })
     };
