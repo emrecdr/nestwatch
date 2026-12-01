@@ -35,6 +35,7 @@ authenticated session*:
 | See pending time requests | `GET /api/time-requests` |
 | Approve / deny a time request (grants screen time) | `POST /api/time-requests/{id}/approve`·`deny` |
 | Grant screen time directly, without a request | `POST /api/extra-time` |
+| Give one app limit or app group extra minutes **for today only** (the saved limit is untouched) | `POST /api/app-extra`, `POST /api/app-extra/undo` |
 | **Issue single-use offline codes** that grant screen time with no network and no login | `GET`·`POST /api/time-codes` |
 | **Install, configure and remove integrations** that let a named outside caller grant screen time — including how many minutes each one earns, which `POST /api/extra-time` never reads from the push | `GET /api/providers`, `POST /api/providers/{name}`·`{name}/delete` |
 | Save, apply and delete routines — one click replaces the whole rule set, and a routine given a **schedule** applies itself while its window is open | `GET`·`POST /api/routines`, `POST /api/routines/{name}/apply`·`delete` |

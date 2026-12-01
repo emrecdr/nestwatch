@@ -162,7 +162,8 @@ service check (30 s), so a matching page is closed **within about a minute**.
 
 The child sees the existing group notice, which already names the group first:
 "Roblox has used its 60 minutes for today, so msedge.exe was closed." No new strings are needed for
-the notice. It is announced once per program per day, like every other close.
+the notice. It is announced once per program per limit per day, like every other close: again
+only when the limit that fired has changed, as when a raise given for today runs out.
 
 ---
 
@@ -296,8 +297,8 @@ Supporting changes:
 * `Usage` gains `per_group_web_secs`, keyed by group name and reset on rollover with the rest of the
   day. Group names come from the config, not from the child, so the map is bounded by
   `MAX_RULE_ENTRIES`.
-* Scheduled routines need nothing extra. `rules_at` returns a routine's own groups, words
-  included.
+* Scheduled routines need nothing extra. `Config::rules_in_force` returns a routine's own groups,
+  words included.
 
 ### The dashboard
 

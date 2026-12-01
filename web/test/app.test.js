@@ -2424,6 +2424,7 @@ test("neither call site invents a warning when there is nothing to say", async (
   for (const [name, args] of [
     ["extendCurfew", [30]],
     ["grantExtra", [30]],
+    ["grantAppExtra", ["app", "*roblox*", 30]],
   ]) {
     const { app, toasts } = appReturning({ until: "23:30" });
     await app[name](...args);
@@ -3618,4 +3619,161 @@ test("every bound progress bar starts determinate", READS_SOURCE, () => {
   for (const bar of bars.filter((b) => /:value=/.test(b))) {
     assert.match(bar, /\svalue="0"/, bar);
   }
+});
+
+// ---------------------------------------------------------------------------
+// Extra time today on one app limit or group
+// ---------------------------------------------------------------------------
+//
+// The server keeps the raise beside the saved limit with today's date, so nothing here changes a
+// rule. These pin what the dashboard sends, what it says back, and that it shows the server's own
+// reason when one is given — the same contract `grantExtra` keeps.
+
+/**
+ * An app whose fetch answers every call with `response`, recording each call's URL and body and
+ * each refresh of the Today and history cards. `confirm` answers any question asked, and records it.
+ */
+function appAnswering(response, confirmAnswer = true) {
+  const calls = [];
+  const toasts = [];
+  const asked = [];
+  const app = loadApp({
+    fetch: async (url, init) => {
+      calls.push([url, JSON.parse(init.body)]);
+      if (response instanceof Error) throw response;
+      return response;
+    },
+    confirm: (message) => {
+      asked.push(message);
+      return confirmAnswer;
+    },
+  });
+  app.toast = (msg, kind) => toasts.push([msg, kind]);
+  const reloaded = [];
+  app.loadToday = () => reloaded.push("today");
+  app.loadUsage = () => reloaded.push("usage");
+  return { app, calls, toasts, asked, reloaded };
+}
+
+const okWith = (body) => ({ ok: true, status: 200, json: async () => body });
+const refusedWith = (status, error) => ({ ok: false, status, json: async () => ({ error }) });
+
+test("grantAppExtra asks for today's raise on that one limit, and says so", async () => {
+  const { app, calls, toasts, reloaded } = appAnswering(okWith({ ok: true, minutes: 30 }));
+
+  await app.grantAppExtra("group", "Games", 30);
+
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][0], "/api/app-extra");
+  assert.deepEqual(calls[0][1], { kind: "group", name: "Games", minutes: 30 });
+  assert.deepEqual(toasts, [["Games: +30 min today", "success"]]);
+  assert.equal(reloaded.join(","), "today,usage", "the Today card and the history both move");
+  assert.equal(app.grantingAppExtra, false, "the buttons come back");
+});
+
+test("grantAppExtra passes on the note when the daily limit ends the day first", async () => {
+  const note = "Screen time for today ends in 5 min at the daily limit";
+  const { app, toasts } = appReturning({ ok: true, minutes: 30, budget_note: note });
+
+  await app.grantAppExtra("app", "*roblox*", 30);
+
+  const warnings = toasts.filter(([, kind]) => kind === "warning").map(([msg]) => msg);
+  assert.deepEqual(warnings, [note]);
+});
+
+test("a refused raise shows the server's reason, for an unknown limit as for a bad amount", async () => {
+  for (const [status, sent, shown] of [
+    [404, 'no limit named "notepad.exe" is in force', 'No limit named "notepad.exe" is in force'],
+    [400, "one limit can be given at most 1440 extra minutes in a day", "One limit can be given at most 1440 extra minutes in a day"],
+  ]) {
+    const { app, toasts, reloaded } = appAnswering(refusedWith(status, sent));
+    await app.grantAppExtra("app", "notepad.exe", 30);
+    assert.deepEqual(toasts, [[shown, "error"]], `${status}`);
+    assert.equal(reloaded.length, 0, "nothing changed, so nothing to reload");
+    assert.equal(app.grantingAppExtra, false);
+  }
+});
+
+test("a raise that fails some other way falls back to the handler's own sentence", async () => {
+  for (const [answer, shown] of [
+    [refusedWith(500, "internal"), "Could not grant time"],
+    [new TypeError("Failed to fetch"), "Request failed"],
+  ]) {
+    const { app, toasts } = appAnswering(answer);
+    await app.grantAppExtra("app", "*roblox*", 15);
+    assert.deepEqual(toasts, [[shown, "error"]]);
+    assert.equal(app.grantingAppExtra, false, "the buttons come back after a failure too");
+  }
+});
+
+// A row as the Today card holds it: 40 minutes used, a usual limit of 60 raised by 30 today.
+const raisedRow = (used) => ({ name: "Games", used_mins: used, limit_mins: 90, extra_mins: 30 });
+
+test("undoAppExtra takes today's raise back off that limit", async () => {
+  const { app, calls, toasts, reloaded, asked } = appAnswering(okWith({ ok: true }));
+
+  await app.undoAppExtra("group", raisedRow(40));
+
+  assert.equal(asked.length, 0, "under the usual limit, nothing closes, so nothing is asked");
+  assert.equal(calls[0][0], "/api/app-extra/undo");
+  assert.deepEqual(calls[0][1], { kind: "group", name: "Games" });
+  assert.deepEqual(toasts, [["Games: back to the usual limit", "success"]]);
+  assert.equal(reloaded.join(","), "today,usage");
+  assert.equal(app.grantingAppExtra, false);
+});
+
+test("taking back a raise that would close the program now asks first", async () => {
+  for (const used of [60, 75]) {
+    const declined = appAnswering(okWith({ ok: true }), false);
+    await declined.app.undoAppExtra("group", raisedRow(used));
+    assert.deepEqual(declined.asked, [
+      `Taking back today's extra time closes Games now: ${used} min used today, against its usual 60 min. Take it back?`,
+    ]);
+    assert.equal(declined.calls.length, 0, `declining at ${used} min sends nothing`);
+
+    const confirmed = appAnswering(okWith({ ok: true }), true);
+    await confirmed.app.undoAppExtra("group", raisedRow(used));
+    assert.equal(confirmed.calls.length, 1, `confirming at ${used} min takes it back`);
+  }
+  const under = appAnswering(okWith({ ok: true }), false);
+  await under.app.undoAppExtra("group", raisedRow(59));
+  assert.equal(under.asked.length, 0, "a minute under the usual limit closes nothing");
+  assert.equal(under.calls.length, 1);
+});
+
+test("a failed undo says why, or falls back to its own sentence", async () => {
+  for (const [answer, shown] of [
+    [refusedWith(404, '"Games" has no extra time today'), '"Games" has no extra time today'],
+    [refusedWith(500, "internal"), "Could not take back the extra time"],
+    [new TypeError("Failed to fetch"), "Request failed"],
+  ]) {
+    const { app, toasts, reloaded } = appAnswering(answer);
+    await app.undoAppExtra("group", raisedRow(40));
+    assert.deepEqual(toasts, [[shown, "error"]]);
+    assert.equal(reloaded.length, 0);
+    assert.equal(app.grantingAppExtra, false);
+  }
+});
+
+test("the history names the limit a raise was given to, and the one set back", () => {
+  const app = loadApp();
+  assert.equal(
+    app.usageDetail({ event: "app_extra_granted", kind: "app", name: "chrome.exe", minutes: 30, today_mins: 45 }),
+    "Google Chrome: +30 min",
+  );
+  assert.equal(app.usageDetail({ event: "app_extra_undone", kind: "group", name: "Games" }), "Games");
+});
+
+test("a row raised today says by how much and until when; any other row says nothing", () => {
+  const app = loadApp();
+  assert.equal(app.appExtraLabel({ name: "*roblox*", extra_mins: 30 }), "+30 min today, until midnight");
+  assert.equal(app.appExtraLabel({ name: "*roblox*" }), "", "a row with no raise");
+  assert.equal(app.appExtraLabel({ name: "*roblox*", extra_mins: 0 }), "");
+});
+
+test("a limit is named as the Today card names it: an app by its friendly name, a group as given", () => {
+  const app = loadApp();
+  assert.equal(app.limitName("app", "chrome.exe"), "Google Chrome");
+  assert.equal(app.limitName("group", "chrome.exe"), "chrome.exe", "a group's name is the parent's own");
+  assert.equal(app.takeBackLabel("group", "Games"), "Take back today's extra time for Games");
 });

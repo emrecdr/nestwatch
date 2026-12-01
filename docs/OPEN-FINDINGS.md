@@ -84,11 +84,11 @@ and `clippy -D warnings` on Linux and on a `windows-latest` runner, cross-compil
 binary attestation.
 
 What it was **not** verified by: running on the machine it is for. Section H of
-[WINDOWS-TESTING.md](WINDOWS-TESTING.md) carries 76 items across §H1–§H13, 0.11.0's words on
+[WINDOWS-TESTING.md](WINDOWS-TESTING.md) carries 83 items across §H1–§H14, 0.11.0's words on
 app groups brought seven more in §D2b, and none of them has executed on Windows (re-measured
 2026-11-18). Which features they cover and what each release added is told once, in that section's
 preamble, rather than repeated here. Worth stating exactly: **no commit in this repository's history
-has ever recorded a ticked item in that file**, in any section, so all 254 boxes it carries are
+has ever recorded a ticked item in that file**, in any section, so all 261 boxes it carries are
 still open. The three gates that were green
 when it shipped are the same three that were green when `install` failed on real hardware and again
 when `remove_file` turned out not to be exclusive. That is not an argument for distrusting them; it

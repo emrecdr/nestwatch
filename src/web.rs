@@ -414,15 +414,26 @@ mod tests {
     /// quotes works today and would quietly cover less the day someone writes `aria-label='…'`.
     ///
     /// Closing tags are skipped: nothing here asks about them, and the attributes this guard reads
-    /// only ever appear on an opening tag. Comments are assumed already gone via
-    /// [`strip_html_comments`], so a `<` inside prose is not a case this has to survive.
+    /// only ever appear on an opening tag. [`misnested`] reads them from [`tags`], which this
+    /// filters.
     fn opening_tags(html: &str) -> Vec<&str> {
+        tags(html)
+            .into_iter()
+            .map(|(_, tag)| tag)
+            .filter(|tag| !tag.starts_with("</"))
+            .collect()
+    }
+
+    /// Every tag on a page, opening and closing, with the byte offset it starts at; quote-aware,
+    /// for the reasons [`opening_tags`] gives. Comments are assumed already gone via
+    /// [`strip_html_comments`], so a `<` inside prose is not a case this has to survive.
+    fn tags(html: &str) -> Vec<(usize, &str)> {
         let bytes = html.as_bytes();
         let mut out = Vec::new();
         let mut i = 0usize;
 
         while i < bytes.len() {
-            if bytes[i] != b'<' || bytes.get(i + 1) == Some(&b'/') {
+            if bytes[i] != b'<' {
                 i += 1;
                 continue;
             }
@@ -446,7 +457,7 @@ mod tests {
             }
             // `i` and `j` both index an ASCII byte (`<` and `>`), so this cuts on char boundaries
             // however much UTF-8 sits between them.
-            out.push(&html[i..=j]);
+            out.push((i, &html[i..=j]));
             i = j + 1;
         }
 
@@ -557,6 +568,104 @@ mod tests {
                  ignores it with no visible error. Put the rules in web/src/app.css.",
             );
         }
+    }
+
+    /// Where a page's tags first stop nesting, or `None` when every open tag closes in order.
+    ///
+    /// Attributes are read with their quotes, because Alpine's hold `>`
+    /// (`x-if="g.extra_mins > 0"`). Void elements need no close; `<!doctype …>` is not a tag. A
+    /// `/>` closes nothing else: HTML ignores the slash, so `<span/>` opens a span that swallows
+    /// what follows, and that is reported rather than believed.
+    fn misnested(html: &str) -> Option<String> {
+        const VOID: [&str; 14] = [
+            "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param",
+            "source", "track", "wbr",
+        ];
+        let html = strip_html_comments(html);
+        let line = |at: usize| html[..at].matches('\n').count() + 1;
+        let mut open: Vec<(String, usize)> = Vec::new();
+        for (at, tag) in tags(&html) {
+            let inner = &tag[1..tag.len() - 1];
+            let name: String = inner
+                .trim_start_matches('/')
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric() || *c == '-')
+                .collect::<String>()
+                .to_ascii_lowercase();
+            if name.is_empty() {
+                continue;
+            }
+            if inner.starts_with('/') {
+                match open.pop() {
+                    Some((top, _)) if top == name => {}
+                    Some((top, opened)) => {
+                        return Some(format!(
+                            "line {}: </{name}> closes the <{top}> opened on line {opened}",
+                            line(at)
+                        ));
+                    }
+                    None => return Some(format!("line {}: </{name}> closes nothing", line(at))),
+                }
+            } else if !VOID.contains(&name.as_str()) {
+                if inner.trim_end().ends_with('/') {
+                    return Some(format!(
+                        "line {}: <{name}/> opens a {name} that is never closed; HTML ignores the \
+                         slash",
+                        line(at)
+                    ));
+                }
+                open.push((name, line(at)));
+            }
+        }
+        open.last()
+            .map(|(name, at)| format!("the <{name}> opened on line {at} is never closed"))
+    }
+
+    /// Every served page nests its tags.
+    ///
+    /// A browser forgives a close in the wrong place by guessing, so the page still renders and
+    /// nothing reports it. One shipped a group's *More today* buttons inside its `web_mins > 0`
+    /// template, where they appeared only on a day the group had web minutes: every Rust and web
+    /// test passed, and only looking at the page in a browser found it.
+    #[test]
+    fn every_served_page_nests_its_tags() {
+        for (name, page) in PAGES {
+            assert_eq!(misnested(page), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_nesting_check_finds_a_close_in_the_wrong_place() {
+        // The shape that shipped: a `</div>` meant for the row, reached while a template was open.
+        let broken =
+            r#"<div><template x-if="g.web_mins > 0"><span>a</span><div>b</div></div></template>"#;
+        assert!(misnested(broken).is_some(), "a close in the wrong place");
+        let fine = concat!(
+            r#"<div><template x-if="g.web_mins > 0"><span>a</span></template>"#,
+            r#"<input x-model="v"><br/></div>"#,
+        );
+        assert_eq!(
+            misnested(fine),
+            None,
+            "a `>` in quotes, a void element and `/>` are all fine"
+        );
+        assert!(misnested("<div><span></div>").is_some());
+        assert!(
+            misnested(r#"<div><span class="x"/><button>+15</button></div>"#).is_some(),
+            "a self-closed span is still open to the browser"
+        );
+        assert_eq!(
+            misnested("<table><colgroup><col></colgroup><tr><td>a</td></tr></table>"),
+            None,
+            "a void element from the full list"
+        );
+        assert!(misnested("<div>").is_some(), "a tag never closed");
+        assert!(misnested("</div>").is_some(), "a close with nothing open");
+        assert_eq!(
+            misnested("<!DOCTYPE html><p>a</p>"),
+            None,
+            "a doctype is not a tag"
+        );
     }
 
     /// No inline `<script>` on any served page.

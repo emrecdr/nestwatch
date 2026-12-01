@@ -569,7 +569,7 @@ fn parse_hm(s: &str) -> Option<NaiveTime> {
 /// a window matches when its `days` selector includes `today` and `now` is within its
 /// `[start, end)` range. Unparseable times in a window are treated as non-matching (fail-open).
 ///
-/// `pub(crate)` for [`crate::config::Config::rules_at`], which asks the same question of a
+/// `pub(crate)` for [`crate::config::Config::rules_in_force`], which asks the same question of a
 /// routine's schedule. Shared rather than reimplemented on purpose: the day-attribution rule in
 /// [`window_active`] took a measured bug to get right, and a second copy would be a second chance
 /// to get it wrong — the objection `O54` raises about duplicated scanners, applied to the one

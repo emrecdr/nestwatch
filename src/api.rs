@@ -918,7 +918,7 @@ async fn extension_shadowed_by_budget(state: &AppState, minutes: u32) -> Option<
         // scheduled routine may have replaced — and on any practice gate, because a gated child
         // may have far less of today left than his daily limit suggests, which is exactly when
         // this warning is worth printing.
-        let rules = cfg.rules_at(crate::clock::now());
+        let rules = cfg.rules_in_force(crate::clock::now(), today);
         let left = rules.budget_cuts_extension_short(
             today,
             crate::rules::Adjustments::new(
@@ -1148,6 +1148,215 @@ pub async fn extra_time(
         );
     }
     Ok(Json(response))
+}
+
+/// Which limit a raise is for, as the Today card names it: the row's `name` and whether it is an
+/// app limit or a group.
+#[derive(Deserialize)]
+pub struct LimitRef {
+    kind: crate::config::LimitKind,
+    name: String,
+}
+
+#[derive(Deserialize)]
+pub struct AppExtraBody {
+    #[serde(flatten)]
+    limit: LimitRef,
+    minutes: u32,
+}
+
+/// Whether `rules` hold a limit that is on under this name, so a raise has something to raise.
+fn has_limit(rules: &crate::rules::Rules, limit: &LimitRef) -> bool {
+    match limit.kind {
+        crate::config::LimitKind::App => rules.app_limits.get(&limit.name).is_some_and(|&m| m > 0),
+        crate::config::LimitKind::Group => rules
+            .app_groups
+            .iter()
+            .any(|g| g.name == limit.name && g.has_pool()),
+    }
+}
+
+/// Where the Today card lists limits of this kind.
+fn summary_rows(kind: crate::config::LimitKind) -> &'static str {
+    match kind {
+        crate::config::LimitKind::App => "per_app",
+        crate::config::LimitKind::Group => "groups",
+    }
+}
+
+/// Put today's raise on each per-app and group row that has one, as `extra_mins`.
+///
+/// Only where there is one, so a day with no raises reads exactly as it did before they existed:
+/// the golden files the phone app checks against do not move, and the row's `limit_mins` (already
+/// raised, by [`Config::rules_in_force`]) stays the one number a client must read.
+fn mark_todays_raises(
+    summary: &mut Value,
+    raises: &crate::config::AppExtras,
+    today: chrono::NaiveDate,
+) {
+    use crate::config::LimitKind;
+    for kind in [LimitKind::App, LimitKind::Group] {
+        let Some(rows) = summary
+            .get_mut(summary_rows(kind))
+            .and_then(Value::as_array_mut)
+        else {
+            continue;
+        };
+        for row in rows {
+            let extra = row["name"]
+                .as_str()
+                .map_or(0, |name| raises.for_day(today, kind, name));
+            if extra > 0 {
+                row["extra_mins"] = json!(extra);
+            }
+        }
+    }
+}
+
+/// What a parent should be told about raising one app or group today, given the overall daily
+/// limit. `None` when the raise can be used in full.
+///
+/// The per-app sibling of [`grant_shadowed_by_curfew`]: two independent limits, and a raise on the
+/// smaller one buys nothing past the end of the larger. A parent who gives Roblox 30 more minutes
+/// with 10 minutes of the day left has to be told, or the raise looks like it worked.
+fn raise_shadowed_by_budget(
+    state: &AppState,
+    limit: &LimitRef,
+    usage: &crate::rules::Usage,
+    today: chrono::NaiveDate,
+) -> Option<String> {
+    let cfg = crate::state::recover_read(&state.config);
+    let rules = cfg.rules_in_force(crate::clock::now(), today);
+    let adj = crate::rules::Adjustments::new(
+        cfg.extra.for_day(today),
+        crate::probe::live_gate_cap(&cfg, &state.probe_status, today),
+    );
+    // The raised row, read from the summary because only `today_summary` knows which tally a
+    // `*pattern*` limit counts against.
+    let summary = crate::rules::today_summary(&rules, today, adj, usage, None, None, None);
+    let row = summary[summary_rows(limit.kind)]
+        .as_array()?
+        .iter()
+        .find(|row| row["name"] == limit.name.as_str())?;
+    let app_left = row["limit_mins"]
+        .as_u64()?
+        .saturating_sub(row["used_mins"].as_u64()?);
+    // The day's half is the bedtime note's own question, asked of the minutes this limit has
+    // left, so a paused day or one set to warn only cannot be said to end.
+    let left =
+        rules.budget_cuts_extension_short(today, adj, usage, u32::try_from(app_left).ok()?)?;
+    let stops = match rules.budget_action {
+        crate::rules::EnforceAction::Shutdown => "shut down",
+        crate::rules::EnforceAction::Lock => "lock",
+        crate::rules::EnforceAction::Warn => return None,
+    };
+    Some(if left == 0 {
+        format!(
+            "Screen time for today is already used up, so the PC will still {stops}: the daily \
+             limit and this one are separate. \"Add bonus time today\" raises the daily limit \
+             itself."
+        )
+    } else {
+        format!(
+            "Screen time for today ends in {left} min at the daily limit, so only that much of \
+             this is usable. \"Add bonus time today\" raises the daily limit itself."
+        )
+    })
+}
+
+/// `POST /api/app-extra` → give one app limit or app group extra minutes for today only.
+///
+/// The saved limit is not changed: the raise is kept beside it with today's date
+/// ([`crate::config::AppExtras`]) and counts for nothing from midnight, so nobody has to remember
+/// to set the limit back. Pressing twice adds twice, as on the daily limit's own buttons; one
+/// limit can be raised by at most [`crate::config::MAX_APP_EXTRA_MINS`] in a day.
+///
+/// Refused with `404` for a name that holds no limit in the rules in force, which is the list the
+/// Today card shows its buttons beside. Answers with `minutes`, the amount just given (as
+/// `/api/extra-time` does), and `today_mins`, this limit's raise so far today.
+///
+/// What it does not see: a program under two limits, its own and a spent group's say, stops at
+/// whichever is used up first, so raising the other one changes nothing for it. Telling which
+/// programs two limits share takes the enforcer's view of what is running; the README says so
+/// instead.
+pub async fn app_extra(
+    State(state): State<AppState>,
+    Json(body): Json<AppExtraBody>,
+) -> Result<Json<Value>, AppError> {
+    require_minutes(body.minutes, MAX_REQUEST_MINUTES)?;
+    let today = crate::config::today();
+    let limit = body.limit;
+    let mut total = 0;
+    try_update_config(&state, |c| {
+        if !has_limit(&c.rules_in_force(crate::clock::now(), today), &limit) {
+            return Err(AppError::NotFound(format!(
+                "no limit named {:?} is in force",
+                limit.name
+            )));
+        }
+        total = c
+            .app_extra
+            .add(today, limit.kind, &limit.name, body.minutes)
+            .ok_or_else(|| {
+                AppError::BadRequest(format!(
+                    "one limit can be given at most {} extra minutes in a day",
+                    crate::config::MAX_APP_EXTRA_MINS
+                ))
+            })?;
+        Ok(())
+    })
+    .await?;
+    let record = json!({
+        "kind": limit.kind,
+        "name": limit.name,
+        "minutes": body.minutes,
+        "today_mins": total,
+    });
+    state.audit.record("app_extra_granted", record.clone());
+    state.usage.record("app_extra_granted", record);
+    notify(&state, "usage");
+    // `.ok()`: the raise is saved by now, so failing to read the tally costs only the note. An
+    // error here would show the parent a failure for a raise that took effect, and a retry would
+    // raise the limit twice.
+    let usage = spawn(move || crate::rules::Usage::load_for_today(today))
+        .await
+        .ok();
+    Ok(Json(json!({
+        "ok": true,
+        // The amount just given, as on `/api/extra-time`; the day's total for this limit beside it.
+        "minutes": body.minutes,
+        "today_mins": total,
+        "budget_note": usage.and_then(|usage| raise_shadowed_by_budget(&state, &limit, &usage, today)),
+        "curfew_note": grant_shadowed_by_curfew(&state, body.minutes),
+    })))
+}
+
+/// `POST /api/app-extra/undo` → take today's raise off one app limit or app group, so the usual
+/// limit applies again now rather than at midnight.
+///
+/// `404` when that limit has no raise today, including one given on an earlier day, which has
+/// already stopped counting.
+pub async fn undo_app_extra(
+    State(state): State<AppState>,
+    Json(limit): Json<LimitRef>,
+) -> Result<Json<Value>, AppError> {
+    let today = crate::config::today();
+    try_update_config(&state, |c| {
+        if c.app_extra.clear(today, limit.kind, &limit.name) {
+            Ok(())
+        } else {
+            Err(AppError::NotFound(format!(
+                "{:?} has no extra time today",
+                limit.name
+            )))
+        }
+    })
+    .await?;
+    let record = json!({ "kind": limit.kind, "name": limit.name });
+    state.audit.record("app_extra_undone", record.clone());
+    state.usage.record("app_extra_undone", record);
+    notify(&state, "usage");
+    Ok(Json(json!({ "ok": true })))
 }
 
 /// `GET /api/sessions` → every signed-in device, for the *Signed-in devices* card.
@@ -1830,14 +2039,16 @@ pub async fn usage_today(
     scope: axum::Extension<crate::pairing::Scope>,
 ) -> Result<Json<Value>, AppError> {
     let today = crate::config::today();
-    // `rules_at`, not `rules`: while a scheduled routine is in force it is that routine's budget
-    // the enforcer counts against, so showing the base one here would put a number on the
+    // `rules_in_force`, not `rules`: while a scheduled routine is in force it is that routine's
+    // budget the enforcer counts against, so showing the base one here would put a number on the
     // dashboard that nothing is enforcing.
-    let (rules, extra, gate_cap, active_routine, own_gate) = {
+    let (rules, extra, gate_cap, active_routine, own_gate, app_extra) = {
         let cfg = crate::state::recover_read(&state.config);
         let at = crate::clock::now();
         (
-            cfg.rules_at(at).clone(),
+            // With today's per-app raises applied, as the enforcer reads them: a row's limit is
+            // the one being enforced.
+            cfg.rules_in_force(at, today).into_owned(),
             cfg.extra.for_day(today),
             // The ceiling a practice gate puts on today, from the same guard. A gated child's
             // dashboard must show the day he actually has, not the one his daily limit names.
@@ -1849,6 +2060,7 @@ pub async fn usage_today(
                 crate::pairing::Scope::Integration { source } => cfg.gate_read_back(source, today),
                 crate::pairing::Scope::Dashboard => None,
             },
+            cfg.app_extra.clone(),
         )
     };
     // One hop to the blocking pool for both file reads, not two. The certificate check is a
@@ -1865,7 +2077,7 @@ pub async fn usage_today(
     // globals and the system clock, and keeping it at the edge is what lets `today_summary`
     // be tested in full. The certificate is at the edge for the same reason — it is a file.
     let enforcer_age_secs = crate::heartbeat::worst_age_secs();
-    let summary = crate::rules::today_summary(
+    let mut summary = crate::rules::today_summary(
         &rules,
         today,
         crate::rules::Adjustments::new(extra, gate_cap),
@@ -1874,6 +2086,7 @@ pub async fn usage_today(
         cert_days_left,
         active_routine.as_deref(),
     );
+    mark_todays_raises(&mut summary, &app_extra, today);
     // `F2`: an integration reads back its own grant, so it is answered with its own grant. The
     // whole day goes only to a session entitled to the whole day. See
     // [`crate::auth::INTEGRATION_USAGE_FIELDS`] for why the list is one field and how that was
@@ -1925,9 +2138,10 @@ pub async fn child_status(
         let cfg = crate::state::recover_read(&state.config);
         let extra = cfg.extra.for_day(today);
         // The child is told the limit that is actually being enforced right now, for the same
-        // reason the dashboard is. `rules_at` borrows, so this still reads two numbers off the
-        // config without deep-copying the blocklist and app limits.
-        let rules = cfg.rules_at(crate::clock::now());
+        // reason the dashboard is. `rules_in_force` borrows on a day with no per-app raise, so
+        // this usually reads two numbers off the config without deep-copying the blocklist and
+        // app limits.
+        let rules = cfg.rules_in_force(crate::clock::now(), today);
         (
             rules.enabled,
             rules.effective_budget_mins(
@@ -2050,11 +2264,11 @@ pub async fn set_rules(
 /// asks the parent to confirm when the answer is that saving will do it.
 ///
 /// Answered as the enforcer would answer it, not approximately: the rules compared are each
-/// config's `rules_at` now — the candidate swapped into a copy of the config, so a scheduled
-/// routine in force still decides today, and pausing the everyday rules still switches the
-/// routine off with them — against the same adjustments `usage_today` shows and the tally the
-/// enforcer keeps. `was_over` is the same question for the rules as they stand: when today is
-/// already over, the save is not what does it.
+/// config's `rules_in_force` now — the candidate swapped into a copy of the config, so a scheduled
+/// routine in force still decides today, pausing the everyday rules still switches the routine off
+/// with them, and a limit raised for today keeps its raise — against the same adjustments
+/// `usage_today` shows and the tally the enforcer keeps. `was_over` is the same question for the
+/// rules as they stand: when today is already over, the save is not what does it.
 ///
 /// Advisory by construction. It writes nothing, and the dashboard saves anyway if this fails, so
 /// it can never be the reason a parent's change does not land.
@@ -2074,8 +2288,8 @@ pub async fn preview_rules(
         let mut saved = cfg.clone();
         saved.rules = candidate;
         (
-            cfg.rules_at(at).clone(),
-            saved.rules_at(at).clone(),
+            cfg.rules_in_force(at, today).into_owned(),
+            saved.rules_in_force(at, today).into_owned(),
             adjustments,
             crate::rules::check_programs(&cfg),
         )
@@ -2308,9 +2522,10 @@ pub async fn save_routine(
     let mut rules = body.rules;
     // The pause toggle is never a property of a routine. `apply_routine` has always overwritten
     // this flag with the live pause state, so whatever a client sends here has never meant
-    // anything — but `Config::rules_at` now hands a scheduled routine's rules straight to the
-    // enforcer, where a stored `false` would stand enforcement down every time the window opened.
-    // Normalising on the way in is what lets that function return a borrow and still be correct.
+    // anything — but `Config::rules_in_force` now hands a scheduled routine's rules straight to
+    // the enforcer, where a stored `false` would stand enforcement down every time the window
+    // opened. Normalising on the way in is what lets that function return a borrow and still be
+    // correct.
     rules.enabled = true;
 
     // Cap check + upsert under a single write guard (no TOCTOU between checking the count and

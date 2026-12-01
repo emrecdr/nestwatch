@@ -184,6 +184,9 @@ const UI = {
     limitsAmpRules: "Limits & rules",
     enforcingIsPausedSoNothing: "Enforcing is paused, so nothing is being counted either — this figure stops here until you turn it back on.",
     addBonusTimeToday: "Add bonus time today:",
+    moreToday: "More today:",
+    extraTodayUntilMidnight: "+{} min today, until midnight",
+    takeBackTodaysExtra: "Take back today's extra time for {}",
     perAppUsageToday: "Per-app usage today",
     noFocusFiguresTodayTime: "No focus figures today. Time in front of each app is measured by a helper running in your child's own session — if it is not running, this stays empty even on a busy day. It restarts itself within about half a minute, so if this is still empty later, the helper cannot start at all.",
     inFrontToday: "In front today",
@@ -421,6 +424,10 @@ const UI = {
     tBedtimeBackToNormal: "Bedtime is back to normal — he still gets the fifteen-minute warning.",
     tCouldNotUndoBedtime: "Could not take the later bedtime back",
     tGrantedMinutes: "Granted +{} min",
+    tAppExtraGranted: "{}: +{} min today",
+    tTodaysExtraTakenBack: "{}: back to the usual limit",
+    tCouldNotTakeBack: "Could not take back the extra time",
+    tConfirmTakeBackCloses: "Taking back today's extra time closes {} now: {} min used today, against its usual {} min. Take it back?",
     tCodeWorth: "Code {} = {} min",
     tChildPageIsNow: "The child's page is now {}.",
   },
@@ -479,6 +486,9 @@ const UI = {
     limitsAmpRules: "Limieten & regels",
     enforcingIsPausedSoNothing: "Handhaving is gepauzeerd, dus er wordt ook niets geteld — dit cijfer stopt hier tot je het weer aanzet.",
     addBonusTimeToday: "Extra tijd toevoegen vandaag:",
+    moreToday: "Meer vandaag:",
+    extraTodayUntilMidnight: "+{} min vandaag, tot middernacht",
+    takeBackTodaysExtra: "Extra tijd van vandaag voor {} terugnemen",
     perAppUsageToday: "Gebruik per app vandaag",
     noFocusFiguresTodayTime: "Vandaag geen focuscijfers. De tijd voor elke app wordt gemeten door een helper in de sessie van je kind — draait die niet, dan blijft dit leeg, ook op een drukke dag. Hij herstart zichzelf binnen ongeveer een halve minuut; blijft dit later leeg, dan kan de helper helemaal niet starten.",
     inFrontToday: "Op de voorgrond vandaag",
@@ -716,6 +726,10 @@ const UI = {
     tBedtimeBackToNormal: "Bedtijd is weer normaal — hij krijgt nog steeds de waarschuwing van vijftien minuten.",
     tCouldNotUndoBedtime: "Kon de latere bedtijd niet terugdraaien",
     tGrantedMinutes: "+{} min toegekend",
+    tAppExtraGranted: "{}: +{} min vandaag",
+    tTodaysExtraTakenBack: "{}: terug naar de gewone limiet",
+    tCouldNotTakeBack: "Kon de extra tijd niet terugnemen",
+    tConfirmTakeBackCloses: "Extra tijd van vandaag terugnemen sluit {} nu: vandaag {} min gebruikt, tegen de gewone {} min. Toch terugnemen?",
     tCodeWorth: "Code {} = {} min",
     tChildPageIsNow: "De pagina van je kind is nu {}.",
   },
@@ -778,6 +792,9 @@ const UI = {
     limitsAmpRules: "Sınırlar ve kurallar",
     enforcingIsPausedSoNothing: "Uygulama duraklatıldı, bu yüzden hiçbir şey de sayılmıyor — siz tekrar açana kadar bu rakam burada duruyor.",
     addBonusTimeToday: "Bugüne ek süre ekle:",
+    moreToday: "Bugün daha fazla:",
+    extraTodayUntilMidnight: "Bugün +{} dk, gece yarısına kadar",
+    takeBackTodaysExtra: "{} için bugünkü ek süreyi geri al",
     perAppUsageToday: "Bugün uygulama başına kullanım",
     noFocusFiguresTodayTime: "Bugün odak verisi yok. Her uygulamanın önde geçirdiği süre, çocuğunuzun kendi oturumunda çalışan bir yardımcı tarafından ölçülür — o çalışmıyorsa yoğun bir günde bile burası boş kalır. Yaklaşık yarım dakika içinde kendini yeniden başlatır; daha sonra da boşsa yardımcı hiç başlayamıyor demektir.",
     inFrontToday: "Bugün önde olan",
@@ -1015,6 +1032,10 @@ const UI = {
     tBedtimeBackToNormal: "Yatma vakti yeniden normal — on beş dakikalık uyarıyı yine alacak.",
     tCouldNotUndoBedtime: "Daha geç yatma geri alınamadı",
     tGrantedMinutes: "+{} dk verildi",
+    tAppExtraGranted: "{}: bugün +{} dk",
+    tTodaysExtraTakenBack: "{}: normal sınıra döndü",
+    tCouldNotTakeBack: "Ek süre geri alınamadı",
+    tConfirmTakeBackCloses: "Bugünkü ek süreyi geri almak {} uygulamasını şimdi kapatır: bugün {} dk kullanıldı, normal sınır {} dk. Yine de geri alınsın mı?",
     tCodeWorth: "Kod {} = {} dk",
     tChildPageIsNow: "Çocuğun sayfası artık {}.",
   },
@@ -1256,6 +1277,7 @@ function app() {
     // isEnforcerStale, which treats a missing age as stale.
     todayAsked: false,
     grantingExtra: false,
+    grantingAppExtra: false,
     // Tonight's bedtime extension: `null` when none is running, else "HH:MM" from the server.
     // Held separately from `curfew` because the curfew form is a draft the parent edits and saves,
     // and this is not a setting they edit — it is state the server owns.
@@ -3944,6 +3966,73 @@ function app() {
         this.grantingExtra = false;
       }
     },
+
+    // Extra time for one app limit or app group, for today only. The saved limit is not touched:
+    // the server keeps the raise beside it with today's date, and from midnight it counts for
+    // nothing, so there is no setting to remember to put back.
+    grantAppExtra(kind, name, mins) {
+      return this.postAppExtra(
+        "/api/app-extra",
+        { kind: kind, name: name, minutes: mins },
+        this.tf("tAppExtraGranted", this.limitName(kind, name), mins),
+        this.t("tCouldNotGrantTime"),
+      );
+    },
+    // Back to the usual limit now rather than at midnight. When more than the usual limit has
+    // been used today, that closes the program at the next check, so ask first, as a save that
+    // closes something does: the ✕ is small, and a mistaken tap would end his game.
+    async undoAppExtra(kind, row) {
+      const name = this.limitName(kind, row.name);
+      const usual = row.limit_mins - row.extra_mins;
+      if (row.used_mins >= usual && !confirm(this.tf("tConfirmTakeBackCloses", name, row.used_mins, usual))) {
+        return;
+      }
+      return this.postAppExtra(
+        "/api/app-extra/undo",
+        { kind: kind, name: row.name },
+        this.tf("tTodaysExtraTakenBack", name),
+        this.t("tCouldNotTakeBack"),
+      );
+    },
+    // The round trip both share. A refusal shows the server's reason, which names the limit or the
+    // bound; anything else falls back to the action's own sentence.
+    async postAppExtra(url, body, done, failed) {
+      this.grantingAppExtra = true;
+      try {
+        const r = await this.postJSON(url, body);
+        if (r.ok) {
+          this.toast(done, "success");
+          this.noteOtherLimit(await r.json().catch(() => ({})));
+          this.loadToday();
+          this.loadUsage();
+        } else if (r.status === 400 || r.status === 404) {
+          this.toast(await this.rejection(r, failed), "error");
+        } else {
+          this.toast(failed, "error");
+        }
+      } catch {
+        this.toast(this.t("tRequestFailed"), "error");
+      } finally {
+        this.grantingAppExtra = false;
+      }
+    },
+    // How a limit is named to a parent: an app by its friendly name, a group by the name they
+    // gave it.
+    limitName(kind, name) {
+      return kind === "app" ? this.appLabel(name) : name;
+    },
+    // The line under a row raised today, or "" for a row that was not.
+    appExtraLabel(row) {
+      return row.extra_mins > 0 ? this.tf("extraTodayUntilMidnight", row.extra_mins) : "";
+    },
+    // What a +15 / +30 / +60 button says to a screen reader: which limit it raises, since every
+    // row has the same three.
+    moreTodayLabel(kind, name, mins) {
+      return this.tf("tAppExtraGranted", this.limitName(kind, name), mins);
+    },
+    takeBackLabel(kind, name) {
+      return this.tf("takeBackTodaysExtra", this.limitName(kind, name));
+    },
     // Worth a message more than any other list here. Both surfaces for a pending request — the
     // header badge and the card itself — are hidden when the list is empty, so a failed load is
     // pixel-identical to "your child has asked for nothing". That is the one thing this screen
@@ -4019,6 +4108,10 @@ function app() {
     usageDetail(e) {
       if (e.event === "screentime_daily")
         return `${e.minutes_used ?? "?"}/${e.budget ?? "?"} min`;
+      // Which limit was raised or set back matters more than the minutes: two raises in one
+      // evening are otherwise two identical rows.
+      if (e.event === "app_extra_granted") return `${this.limitName(e.kind, e.name)}: +${e.minutes} min`;
+      if (e.event === "app_extra_undone") return this.limitName(e.kind, e.name);
       if (e.reason) return e.reason;
       if (e.minutes != null) return `${e.minutes} min`;
       return "—";

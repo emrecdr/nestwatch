@@ -12,7 +12,7 @@ Run through it once on his PC after installing.
 
 ## Short on time? Do these nine first
 
-The full list is 254 items, which is why it keeps not happening. These nine are the ones whose
+The full list is 261 items, which is why it keeps not happening. These nine are the ones whose
 answers change what you'd do next — about fifteen minutes, and worth more than the rest combined.
 Each links to its full entry below.
 
@@ -809,11 +809,11 @@ never executed on the platform it was written for.
 **The heading spans a range because nothing has left this section.** The rule below says to move
 verified items out at each release, and no item has ever been verified — no commit in this
 repository's history has ever recorded a ticked box in this file, in any section. So H has
-accumulated rather than turned over: 76 items across §H1–§H13, where it held 66 at `v0.12.1`, 61 at
-`v0.11.0`, 59 at `v0.10.0`, 53 before that release's work began, 45 at `v0.9.0`, 38 at `v0.8.0` and
-32 at `v0.7.0`. The one thing that improved at `v0.8.0` is that its headline feature arrived *with*
-its checklist item (§H8) instead of being added to the list later or not at all, which is the
-failure 0.6.0 and 0.7.0 made until §H13 caught up with them.
+accumulated rather than turned over: 83 items across §H1–§H14, where it held 76 at §H13's writing,
+66 at `v0.12.1`, 61 at `v0.11.0`, 59 at `v0.10.0`, 53 before that release's work began, 45 at
+`v0.9.0`, 38 at `v0.8.0` and 32 at `v0.7.0`. The one thing that improved at `v0.8.0` is that its
+headline feature arrived *with* its checklist item (§H8) instead of being added to the list later or
+not at all, which is the failure 0.6.0 and 0.7.0 made until §H13 caught up with them.
 
 **Five of the 66 are newer than `v0.11.1` and ship in `v0.12.0`**: §H12's, written in the commit
 that added what they cover — names with a `*` in the blocklist and the per-app limits, and a limit
@@ -1241,6 +1241,45 @@ integration items need its pairing link and `curl.exe`, run from another device 
 - [ ] **A sign-in ends after 30 days, however much it is used.** Note the day a phone first signs in
       and use it daily. **Expect** it to be asked to sign in again on day 30 (`SESSION_MAX_DAYS`).
       Long, so do it alongside the rest of the list rather than in one sitting.
+
+### H14. Extra time today on one app or group (new in 0.13.0)
+
+Under each limited app and group on the Today card, **+15 / +30 / +60** raises that one limit for
+today only. The saved limit is never changed; the raise is kept with today's date and stops counting
+at midnight, so nothing has to run then. Tested on the development machine through the real enforcer
+loop (`tests/enforcer_app_extra.rs`) and over HTTP (`tests/app_extra.rs`); none of it has run on the
+PC.
+
+- [ ] **More today keeps one app open past its usual limit.** With `*roblox*` limited to 30 minutes
+      and more than 30 used today, so Roblox is being closed, press **+30** under its row on the
+      Today card. **Expect** the row to read *+30 min today, until midnight* with its limit at 60,
+      and Roblox to start and stay open. Then open the rules: the limit there still reads 30. That
+      proves the raise reaches the enforcer on the PC and leaves the saved limit alone.
+- [ ] **It is gone by itself the next morning.** Leave a raise in place overnight, once with the PC
+      on at midnight and once with it off. **Expect** the row the next day to show the usual limit
+      with no *+… today* line, and Roblox closed at the usual limit again. That proves the day it
+      was given is the only day it counts, with nothing having to run at midnight.
+- [ ] **His time zone does not stretch it into tomorrow.** With a raise in place, change the time
+      zone as **him** to one several hours behind, before midnight. **Expect** the raise to end at
+      midnight on the PC's anchored clock, and *Refused today* to count a clock change. That proves
+      the raise reads the same trusted day as the budget.
+- [ ] **The ✕ takes it back now, and asks first when that closes something.** Press ✕ beside *+30
+      min today* while Roblox has been used for less than its usual limit: **expect** no question
+      and the row back at the usual limit at once. Raise it again, play past the usual limit, and
+      press ✕: **expect** a question saying Roblox closes now, nothing sent if you cancel, and
+      Roblox closed at the next check if you confirm. That proves taking it back reaches the
+      enforcer as fast as the raise did, and that a mistaken tap cannot end his game.
+- [ ] **He is told again when a raised limit runs out.** Let Roblox be closed at its usual limit (he
+      sees the notice), raise it by 15, and let him play on. **Expect** Roblox closed again when the
+      15 run out, with a second notice naming the new limit, and two *app stopped* rows in the
+      history. That proves the notice repeats when the limit changes, not on every relaunch.
+- [ ] **A raise on a group lifts the whole pool.** With a group holding two games under one shared
+      limit, press **+15** under the group. **Expect** the two games to share the extra 15 between
+      them. That proves the group was raised, not one of its members.
+- [ ] **The daily limit still ends the day.** With the overall daily limit nearly used, raise an app
+      by 30. **Expect** a warning that screen time ends in so many minutes at the daily limit, and
+      the PC to act at the daily limit although the app has time left. That proves the two limits
+      stay separate and you are told so.
 
 ## Troubleshooting
 

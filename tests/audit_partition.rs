@@ -42,7 +42,7 @@ use common::{PASSWORD, app_with_audit_file, body_json, crate_sources, get, login
 /// to do with the module they live in: the first is only recorded when the submission was
 /// **accepted**, and acceptance is capped at `timereq::MAX_PENDING` until a parent resolves one; the
 /// second is only recorded on a **valid** code, of which at most `timecode::MAX_ACTIVE_CODES` exist.
-const CLASSIFIED: [(&str, bool); 38] = [
+const CLASSIFIED: [(&str, bool); 40] = [
     // auth.rs — the only module where an unauthenticated caller reaches a writer.
     ("\"auth_failure\"", true), // no credential at all; 5/min/IP from the login limiter
     ("\"pair_failed\"", true),  // no credential; coalesced onto the lockout, so 1/min/IP
@@ -80,6 +80,9 @@ const CLASSIFIED: [(&str, bool); 38] = [
     ("\"time_code_issued\"", false),
     ("\"time_code_redeemed\"", false), // unauthenticated, but requires a live code
     ("\"extra_time_granted\"", false),
+    // Both need a live parent session, and each is one press of a button.
+    ("\"app_extra_granted\"", false),
+    ("\"app_extra_undone\"", false),
     ("\"provider_configured\"", false), // POST /api/providers, behind require_auth
     ("\"provider_removed\"", false),    // POST /api/providers/{name}/delete, behind require_auth
     // POST /api/providers/{name}/secret, behind require_auth. Reachable by an integration pairing

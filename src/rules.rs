@@ -1175,12 +1175,17 @@ pub enum RuleAction {
     /// gives. And the parent cannot answer "did my Roblox limit actually fire?" from the
     /// dashboard at all, because nothing recorded that it did.
     ///
-    /// # Once per app per day, and why that is the right period
+    /// # Once per app per limit per day, and why that is the right period
     ///
     /// The fact being announced — *this app is blocked*, *this app has spent its 40 minutes* —
-    /// does not change again until the day rolls over, so repeating it says nothing new. The
-    /// alternative, announcing per launch, hands a child with a relaunch loop a way to make
-    /// `WTSSendMessage` dialogs appear as fast as they can start processes.
+    /// does not change for the rest of the day unless the limit does, so repeating it says
+    /// nothing new. The alternative, announcing per launch, hands a child with a relaunch loop a
+    /// way to make `WTSSendMessage` dialogs appear as fast as they can start processes.
+    ///
+    /// The limit can change, though: a parent raises it for today, takes the raise back, or edits
+    /// it. The app then stops for a reason the child has not been told, and the parent's history
+    /// needs the line that says the new limit fired. So the notice repeats when the reason does,
+    /// and only then.
     ///
     /// Bounded by construction: `MAX_RULE_ENTRIES` caps the blocklist and the per-app limits at
     /// 200 each, so a day's announcements cannot outgrow the rules that produce them.
@@ -1258,12 +1263,12 @@ pub struct RulesEnforcer {
     episode_warned: bool,
     /// Advance warnings ("15 minutes left"), announced on the way down. See [`crate::countdown`].
     countdown: Countdown,
-    /// Normalised names of apps already announced as stopped today. See
-    /// [`RuleAction::AppStopped`] for why the period is a day.
+    /// The apps announced as stopped today, each with the reason it was last told. See
+    /// [`RuleAction::AppStopped`] for why the period is a day and the reason is kept.
     ///
     /// Keyed on the **normalised** name while the notice carries the process's real one, so two
     /// casings of the same executable cannot each earn their own announcement.
-    announced: BTreeSet<String>,
+    announced: BTreeMap<String, StopReason>,
 }
 
 /// Minimum monotonic time between two honoured day rollovers. A real day is 24h; 12h leaves room
@@ -1310,7 +1315,7 @@ impl RulesEnforcer {
             last_reset: None,
             episode_warned: false,
             countdown: Countdown::default(),
-            announced: BTreeSet::new(),
+            announced: BTreeMap::new(),
         }
     }
 
@@ -1727,7 +1732,7 @@ pub fn budgets_ahead(
         .map(|m| (m, at + chrono::TimeDelta::minutes(m.into())))
         .take_while(|(_, then)| then.date_naive() == at.date_naive())
         .map(|(m, then)| {
-            let rules = config.rules_at(then);
+            let rules = config.rules_in_force(then, today);
             let budget = if rules.enabled {
                 rules.effective_budget_mins(today, adjustments)
             } else {
@@ -1859,7 +1864,8 @@ pub(crate) fn norm(name: &str) -> String {
 /// A card, not a report: the daily rollup keeps everything, and this is the "what has he been on
 /// this afternoon" glance. Ten rows is more than a parent reads standing in a kitchen, and it bounds
 /// a payload polled every sixty seconds by every open dashboard.
-/// Queue an [`AppStopped`](RuleAction::AppStopped) the first time `key` is stopped today.
+/// Queue an [`AppStopped`](RuleAction::AppStopped) when `key` is stopped for a reason it has not
+/// been told today: the first time, and again when the limit that fired has changed.
 ///
 /// Split out rather than inlined at the three kill sites so the once-per-day rule has one home.
 /// It had to be applied identically in three places that already differ in how they *decide* to
@@ -1870,13 +1876,14 @@ pub(crate) fn norm(name: &str) -> String {
 /// (what the child recognises); mixing those up would either announce `Minecraft.exe` and
 /// `minecraft.exe` separately, or show the child a lowercased name they never typed.
 fn announce_once(
-    announced: &mut BTreeSet<String>,
+    announced: &mut BTreeMap<String, StopReason>,
     actions: &mut Vec<RuleAction>,
     key: &str,
     proc: &RunningProcess,
     reason: StopReason,
 ) {
-    if announced.insert(key.to_string()) {
+    if announced.get(key) != Some(&reason) {
+        announced.insert(key.to_string(), reason.clone());
         actions.push(RuleAction::AppStopped {
             app: proc.name.clone(),
             reason,
@@ -2129,22 +2136,24 @@ pub async fn run_rules_enforcer(
         // than a second acquisition later — they feed `ask_hint`, which needs both.
         let (rules, adjustments, lang, port, curfew_now, check_programs, coming_budgets) = {
             let guard = crate::state::recover_read(&config);
-            // `rules_at`, not `rules`: a routine whose schedule covers this instant is the policy
-            // in force, and this is the tick that enforces it. The trusted clock rather than
+            // `rules_in_force`, not `rules`: a routine whose schedule covers this instant is the
+            // policy in force, and this is the tick that enforces it. The trusted clock rather than
             // `Local::now`, for the reason `Curfew::is_active_now` gives — a schedule is exactly
             // what shifting the time zone would be used to step outside of.
             let at = crate::clock::now();
             let adjustments =
                 Adjustments::new(guard.extra.for_day(today), gate_ceiling(&guard, today));
             (
-                guard.rules_at(at).clone(),
+                // With today's per-app raises applied: a limit raised for today is the limit this
+                // tick enforces, and the Today card reads the same function.
+                guard.rules_in_force(at, today).into_owned(),
                 adjustments,
                 guard.language,
                 guard.port,
                 guard.curfew.is_active_now(),
                 check_programs(&guard),
-                // From the same reading as `rules_at` above, so the minute the countdown says a
-                // routine starts is the minute this loop will find it in force.
+                // From the same reading as `rules_in_force` above, so the minute the countdown says
+                // a routine starts is the minute this loop will find it in force.
                 budgets_ahead(&guard, at, today, adjustments),
             )
         };
@@ -4126,7 +4135,7 @@ mod tests {
             },
             ..Default::default()
         });
-        e.announced.insert("game.exe".into());
+        e.announced.insert("game.exe".into(), StopReason::Blocked);
 
         // The evening of the same day: kept beside Friday's own, and nothing turned.
         let two = Refused {
@@ -4143,7 +4152,7 @@ mod tests {
             "a day measured until the pause stays measured"
         );
         assert!(
-            e.announced.contains("game.exe"),
+            e.announced.contains_key("game.exe"),
             "the same day keeps its announcements"
         );
 
@@ -4482,6 +4491,51 @@ mod tests {
             vec![RuleAction::Kill(10)],
             "minecraft was announced on the previous tick, so it is not announced again today"
         );
+    }
+
+    #[test]
+    fn a_limit_that_fires_again_at_a_new_number_is_announced_again() {
+        // Raised for today, run out, then the raise taken back: three different limits fire, and
+        // the child is told each one once. The same limit firing tick after tick is told once.
+        let limit = |mins: u32| Rules {
+            app_limits: [("minecraft.exe".to_string(), mins)].into(),
+            ..Default::default()
+        };
+        let at = |mins: u32| StopReason::AppLimit { limit_mins: mins };
+        let mut e = RulesEnforcer::new(Usage::default());
+        let procs = [proc(10, "minecraft.exe")];
+        let now = Instant::now();
+        let tick = |e: &mut RulesEnforcer, mins: u32| e.decide(&limit(mins), &procs, tk(now, 0));
+
+        assert!(tick(&mut e, 1).is_empty(), "30 s of a 1-minute limit");
+        assert_eq!(
+            tick(&mut e, 1),
+            vec![RuleAction::Kill(10), stopped("minecraft.exe", at(1))],
+            "the limit fires and is told"
+        );
+        assert_eq!(
+            tick(&mut e, 1),
+            vec![RuleAction::Kill(10)],
+            "once is enough"
+        );
+
+        // Raised to 3 minutes: 120 s and 150 s are under it, 180 s is not.
+        assert!(tick(&mut e, 3).is_empty());
+        assert!(tick(&mut e, 3).is_empty());
+        assert_eq!(
+            tick(&mut e, 3),
+            vec![RuleAction::Kill(10), stopped("minecraft.exe", at(3))],
+            "the raised limit ran out: a new fact, told"
+        );
+        assert_eq!(tick(&mut e, 3), vec![RuleAction::Kill(10)]);
+
+        // The raise taken back: the usual limit fires again, and that is news once more.
+        assert_eq!(
+            tick(&mut e, 1),
+            vec![RuleAction::Kill(10), stopped("minecraft.exe", at(1))],
+            "back to the usual limit"
+        );
+        assert_eq!(tick(&mut e, 1), vec![RuleAction::Kill(10)]);
     }
 
     #[test]

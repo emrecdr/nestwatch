@@ -28,6 +28,8 @@
 //!     POST /api/re-anchor
 //!     GET  POST /api/language
 //!     POST /api/extra-time
+//!     POST /api/app-extra
+//!     POST /api/app-extra/undo
 //!     POST /api/message       (the parent's own words, on the child's screen)
 //!     GET  /api/providers
 //!     POST /api/providers/{name}  POST /api/providers/{name}/delete
@@ -116,6 +118,8 @@ pub fn build_router(state: AppState) -> Router {
         .route("/re-anchor", post(api::re_anchor))
         .route("/language", get(api::get_language).post(api::set_language))
         .route("/extra-time", post(api::extra_time))
+        .route("/app-extra", post(api::app_extra))
+        .route("/app-extra/undo", post(api::undo_app_extra))
         .route("/providers", get(api::list_providers))
         .route("/providers/{name}", post(api::set_provider))
         .route("/providers/{name}/delete", post(api::delete_provider))

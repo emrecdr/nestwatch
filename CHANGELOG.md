@@ -9,6 +9,21 @@ retracts it. `0.6.0`'s integration note is the first and so far only case.
 
 ## [Unreleased]
 
+### Added
+
+- **Extra time today for one app or group.** Under each limited app and app group on the Today card,
+  **+15 / +30 / +60** raises that one limit for today only, and a ✕ takes it back, asking first when
+  that would close the program now. The saved limit is never changed: the raise is kept beside it
+  with today's date on the PC's trusted clock and counts for nothing from midnight, so nothing has
+  to run at 00:00 and a PC that is off then still wakes to the usual limit. It is what the enforcer
+  enforces, what the Today card shows and what the save warning counts, because
+  `Config::rules_in_force` is now the only way to read the rules from outside `config.rs`. The child
+  is told again when a raised limit runs out (the stopped notice now repeats when the limit that
+  fired changes, and only then), the history names the limit each raise went to, and a raise the
+  daily limit would cut short says so, except when that limit only warns. A program under two limits
+  stops at whichever is used up first. `POST /api/app-extra` and `/api/app-extra/undo`; one limit
+  can be raised by at most a day (1440 minutes) in a day.
+
 ### Fixed
 
 - **The Windows checklist's service commands name the real service.** Two items said `sc stop
@@ -17,6 +32,12 @@ retracts it. `0.6.0`'s integration note is the first and so far only case.
 
 ### Internal
 
+- **Every served page is checked to nest its tags.** A browser forgives a close in the wrong place
+  by guessing, so nothing reports it: while building the feature above, a group's buttons landed
+  inside its *web minutes* template and appeared only on days with web minutes, with every test
+  green. `web::tests::every_served_page_nests_its_tags` now fails on that, and on a self-closed
+  `<span/>` that a browser leaves open. It reads the same quote-aware tag scan as the page's other
+  guards.
 - **axum-server 0.9.** No new crates and the same TLS settings: nestwatch enables rustls itself,
   `ring` provider and `tls12` included, so 0.9's change to its own `tls-rustls` feature does not
   reach it. The stalled-connection and HTTP/1.1-only tests pass on both platforms.

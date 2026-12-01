@@ -1475,8 +1475,11 @@ async fn child_status_reports_what_happened_to_the_request() {
 /// out of range" has to guess what to try next. `assets/app.js` compensated by pinning the bound
 /// client-side, which is a second place for the constant to live and drift.
 ///
-/// Covers all four sites, including `POST /api/extra-time` — which is bounded by the same constant
-/// as the child's request endpoint and is easy to miss when reading for "the time-code ones".
+/// Covers the four routes that grant minutes, including `POST /api/extra-time` and
+/// `POST /api/app-extra`, which are bounded by the same constant as the child's request endpoint
+/// and are easy to miss when reading for "the time-code ones". Not every `require_minutes` caller:
+/// the bedtime extension's bound is pinned in `curfew_extend.rs`, and the integration settings'
+/// three (`minutes`, `daily_cap_mins`, a tier's `reward_mins`) by no test yet.
 #[tokio::test]
 async fn a_rejected_amount_is_told_what_the_limit_actually_is() {
     let app = test_app();
@@ -1497,6 +1500,12 @@ async fn a_rejected_amount_is_told_what_the_limit_actually_is() {
             "/time-request",
             None,
             json!({ "minutes": over_request, "reason": "" }),
+            nestwatch::timereq::MAX_REQUEST_MINUTES,
+        ),
+        (
+            "/api/app-extra",
+            Some(cookie.as_str()),
+            json!({ "kind": "app", "name": "chrome.exe", "minutes": over_request }),
             nestwatch::timereq::MAX_REQUEST_MINUTES,
         ),
         (

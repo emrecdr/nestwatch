@@ -63,6 +63,121 @@ impl DailyGrant {
     }
 }
 
+/// The most one app limit or app group can be raised in one day: the length of the day, since a
+/// raise past it buys nothing a day could hold.
+pub const MAX_APP_EXTRA_MINS: u32 = 24 * 60;
+
+/// Which kind of limit a day's raise is for.
+///
+/// Two namespaces because an app limit is keyed by the name a parent typed for a program
+/// (`*roblox*`) and a group by the label they gave it ("Games"), and nothing stops the two
+/// colliding: a group named `roblox.exe` must not take a raise meant for the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LimitKind {
+    App,
+    Group,
+}
+
+/// Extra minutes on individual app limits and app groups, for one day only.
+///
+/// The per-app counterpart of [`DailyGrant`], and it works the same way for the same reason: the
+/// saved limit is never touched. A raise is stored with the day it was given, and every reader
+/// asks for today's; on any other day it counts for nothing. So nothing has to run at midnight to
+/// take it back, and a PC that is off, asleep or restarting at 00:00 cannot miss the return to the
+/// usual limit. The failure this replaces is a parent raising an app's limit in the saved rules
+/// for one evening and forgetting to lower it again.
+///
+/// "Today" is [`today`], the trusted clock, so changing the time zone does not carry a raise into
+/// a second day.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppExtras {
+    /// The day the raises below are for (`None` = none given yet).
+    #[serde(default)]
+    pub date: Option<NaiveDate>,
+    /// Keyed exactly as [`crate::rules::Rules::app_limits`] is, the name as the parent typed it
+    /// with any `*` kept, so a raise reaches the limit it was given to and no other.
+    #[serde(default)]
+    pub apps: std::collections::BTreeMap<String, u32>,
+    /// Keyed by [`crate::rules::AppGroup::name`].
+    #[serde(default)]
+    pub groups: std::collections::BTreeMap<String, u32>,
+}
+
+impl AppExtras {
+    fn map(&self, kind: LimitKind) -> &std::collections::BTreeMap<String, u32> {
+        match kind {
+            LimitKind::App => &self.apps,
+            LimitKind::Group => &self.groups,
+        }
+    }
+
+    fn map_mut(&mut self, kind: LimitKind) -> &mut std::collections::BTreeMap<String, u32> {
+        match kind {
+            LimitKind::App => &mut self.apps,
+            LimitKind::Group => &mut self.groups,
+        }
+    }
+
+    /// Whether any limit was raised on `today`.
+    pub fn raised_on(&self, today: NaiveDate) -> bool {
+        self.date == Some(today) && !(self.apps.is_empty() && self.groups.is_empty())
+    }
+
+    /// Today's raise for one limit: `0` unless one was given on `today`.
+    pub fn for_day(&self, today: NaiveDate, kind: LimitKind, name: &str) -> u32 {
+        if self.date != Some(today) {
+            return 0;
+        }
+        self.map(kind).get(name).copied().unwrap_or(0)
+    }
+
+    /// Add `minutes` to today's raise for one limit and return the new total, dropping another
+    /// day's raises first. `None`, with nothing changed, when the total would pass
+    /// [`MAX_APP_EXTRA_MINS`].
+    pub fn add(
+        &mut self,
+        today: NaiveDate,
+        kind: LimitKind,
+        name: &str,
+        minutes: u32,
+    ) -> Option<u32> {
+        let total = self
+            .for_day(today, kind, name)
+            .checked_add(minutes)
+            .filter(|&t| t <= MAX_APP_EXTRA_MINS)?;
+        if self.date != Some(today) {
+            *self = Self {
+                date: Some(today),
+                ..Self::default()
+            };
+        }
+        self.map_mut(kind).insert(name.to_string(), total);
+        Some(total)
+    }
+
+    /// Take today's raise off one limit. Whether there was one to take.
+    pub fn clear(&mut self, today: NaiveDate, kind: LimitKind, name: &str) -> bool {
+        self.date == Some(today) && self.map_mut(kind).remove(name).is_some()
+    }
+
+    /// Raise the limits in `rules` by what was given to each of them today.
+    ///
+    /// Only a limit that is on is raised. An app limit or a group of `0` means "no limit", and
+    /// adding today's minutes to it would invent a limit nobody set.
+    pub fn apply(&self, today: NaiveDate, rules: &mut crate::rules::Rules) {
+        for (name, limit) in rules.app_limits.iter_mut().filter(|(_, m)| **m > 0) {
+            *limit = limit.saturating_add(self.for_day(today, LimitKind::App, name));
+        }
+        for group in rules.app_groups.iter_mut().filter(|g| g.limit_mins > 0) {
+            group.limit_mins =
+                group
+                    .limit_mins
+                    .saturating_add(self.for_day(today, LimitKind::Group, &group.name));
+        }
+    }
+}
+
 /// Largest number of saved routines we keep (bounds the config).
 pub const MAX_ROUTINES: usize = 20;
 /// Largest number of scheduled windows one routine may carry.
@@ -179,7 +294,7 @@ pub struct Routine {
     /// which is the property `screenshot_taken` needed a coalescer to fix. And it would destroy
     /// the base rules, so there would be nothing to go back to when the window closed.
     ///
-    /// So nothing is written. [`Config::rules_at`] *chooses* which `Rules` are in force at an
+    /// So nothing is written. [`Config::rules_in_force`] *chooses* which `Rules` are in force at an
     /// instant, exactly as [`Curfew::is_active_at`](crate::curfew::Curfew::is_active_at) chooses
     /// whether a window is closed, and `rules` on this struct stays the parent's off-schedule
     /// default.
@@ -841,6 +956,9 @@ pub struct Config {
     /// Extra minutes granted to *today's* budget (via an approved time request).
     #[serde(default)]
     pub extra: DailyGrant,
+    /// Extra minutes on individual app limits and app groups, for today only. See [`AppExtras`].
+    #[serde(default)]
+    pub app_extra: AppExtras,
     /// What each non-`parent` grant source has been given today — judged
     /// against *this* machine's trusted clock, never a day the pushing device
     /// computed, for the same reason [`crate::clock`] exists.
@@ -1452,14 +1570,37 @@ impl Config {
         })
     }
 
-    pub fn rules_at(&self, at: DateTime<FixedOffset>) -> &crate::rules::Rules {
+    /// The saved rules in force at `at`: a scheduled routine's while one is, the everyday ones
+    /// otherwise. Private, because it leaves out today's per-app raises, and everything outside
+    /// this module reads [`Config::rules_in_force`] instead.
+    fn rules_at(&self, at: DateTime<FixedOffset>) -> &crate::rules::Rules {
         self.scheduled_routine_at(at)
             .map_or(&self.rules, |r| &r.rules)
     }
 
+    /// The rules in force at `at`, with the app limits and groups raised for `today` applied:
+    /// what the enforcer enforces, and what the dashboard and the save warning show beside it.
+    ///
+    /// The only way to read the rules from outside this module, so no caller can read a limit
+    /// without today's raise and disagree with the enforcer about it. Borrowed on a day with no
+    /// raise, which is most days, and copied only on one with a raise to apply.
+    pub fn rules_in_force(
+        &self,
+        at: DateTime<FixedOffset>,
+        today: NaiveDate,
+    ) -> std::borrow::Cow<'_, crate::rules::Rules> {
+        let rules = self.rules_at(at);
+        if !self.app_extra.raised_on(today) {
+            return std::borrow::Cow::Borrowed(rules);
+        }
+        let mut raised = rules.clone();
+        self.app_extra.apply(today, &mut raised);
+        std::borrow::Cow::Owned(raised)
+    }
+
     /// The name of the scheduled routine in force at `at`, if one is.
     ///
-    /// Split from [`Config::rules_at`] rather than returned alongside it because the enforcer
+    /// Split from [`Config::rules_in_force`] rather than returned alongside it because the enforcer
     /// wants only the rules and would have to ignore half a tuple on every tick. Both delegate to
     /// [`Config::scheduled_routine_at`], so they cannot disagree about which routine is active —
     /// a disagreement that would put a routine's name on the dashboard beside a different
@@ -1470,8 +1611,8 @@ impl Config {
         self.scheduled_routine_at(at).map(|r| r.name.as_str())
     }
 
-    /// The one place a schedule is evaluated. See [`Config::rules_at`] for the two rules it
-    /// encodes — pause first, then first match wins.
+    /// The one place a schedule is evaluated. See `rules_at` for the two rules it encodes — pause
+    /// first, then first match wins.
     fn scheduled_routine_at(&self, at: DateTime<FixedOffset>) -> Option<&Routine> {
         if !self.rules.enabled {
             return None;
@@ -3429,5 +3570,233 @@ mod tests {
             "forty-one characters"
         );
         assert!(with(vec![named("   ")]).validate().is_err(), "a blank name");
+    }
+
+    // --- Extra time on one app limit or group, for one day ----------------------------------
+
+    fn day(s: &str) -> NaiveDate {
+        s.parse().expect("test date")
+    }
+
+    fn group(name: &str, limit_mins: u32) -> crate::rules::AppGroup {
+        crate::rules::AppGroup {
+            name: name.into(),
+            apps: vec!["game.exe".into()],
+            limit_mins,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn an_app_raise_counts_on_its_day_and_on_no_other() {
+        let mut raises = AppExtras::default();
+        let d = day("2026-12-01");
+        assert_eq!(raises.add(d, LimitKind::App, "*roblox*", 30), Some(30));
+
+        assert_eq!(raises.for_day(d, LimitKind::App, "*roblox*"), 30);
+        assert_eq!(
+            raises.for_day(day("2026-12-02"), LimitKind::App, "*roblox*"),
+            0,
+            "the next day"
+        );
+        assert_eq!(
+            raises.for_day(day("2026-11-30"), LimitKind::App, "*roblox*"),
+            0,
+            "the day before"
+        );
+        assert_eq!(
+            raises.for_day(d, LimitKind::Group, "*roblox*"),
+            0,
+            "a group of the same name is another limit"
+        );
+        assert_eq!(
+            raises.for_day(d, LimitKind::App, "roblox.exe"),
+            0,
+            "another app"
+        );
+    }
+
+    #[test]
+    fn pressing_twice_adds_twice_and_a_new_day_starts_from_nothing() {
+        let mut raises = AppExtras::default();
+        let first = day("2026-12-01");
+        raises.add(first, LimitKind::App, "minecraft.exe", 15);
+        assert_eq!(
+            raises.add(first, LimitKind::App, "minecraft.exe", 30),
+            Some(45)
+        );
+        raises.add(first, LimitKind::Group, "Games", 60);
+
+        let next = day("2026-12-02");
+        assert_eq!(
+            raises.add(next, LimitKind::App, "minecraft.exe", 15),
+            Some(15),
+            "yesterday's 45 is not carried into today"
+        );
+        assert_eq!(
+            raises.for_day(next, LimitKind::Group, "Games"),
+            0,
+            "and yesterday's group raise went with it"
+        );
+    }
+
+    #[test]
+    fn a_limit_can_be_raised_by_a_whole_day_and_no_more() {
+        assert_eq!(MAX_APP_EXTRA_MINS, 1440, "a day is 1440 minutes");
+        let d = day("2026-12-01");
+        let mut raises = AppExtras::default();
+        assert_eq!(raises.add(d, LimitKind::App, "a.exe", 1439), Some(1439));
+        assert_eq!(
+            raises.add(d, LimitKind::App, "a.exe", 1),
+            Some(1440),
+            "exactly a day is allowed"
+        );
+        assert_eq!(
+            raises.add(d, LimitKind::App, "a.exe", 1),
+            None,
+            "a minute past it is not"
+        );
+        assert_eq!(
+            raises.for_day(d, LimitKind::App, "a.exe"),
+            1440,
+            "and the refused minute changed nothing"
+        );
+        assert_eq!(
+            raises.add(d, LimitKind::Group, "Games", u32::MAX),
+            None,
+            "a sum past what a u32 holds is refused, not wrapped"
+        );
+    }
+
+    #[test]
+    fn taking_back_removes_only_todays_raise_on_that_limit() {
+        let d = day("2026-12-01");
+        let mut raises = AppExtras::default();
+        raises.add(d, LimitKind::App, "a.exe", 30);
+        raises.add(d, LimitKind::App, "b.exe", 15);
+
+        assert!(raises.clear(d, LimitKind::App, "a.exe"));
+        assert_eq!(raises.for_day(d, LimitKind::App, "a.exe"), 0);
+        assert_eq!(
+            raises.for_day(d, LimitKind::App, "b.exe"),
+            15,
+            "only the limit named"
+        );
+        assert!(
+            !raises.clear(d, LimitKind::App, "a.exe"),
+            "nothing left to take back"
+        );
+        assert!(
+            !raises.clear(d, LimitKind::Group, "b.exe"),
+            "a group is another limit"
+        );
+        assert!(
+            !raises.clear(day("2026-12-02"), LimitKind::App, "b.exe"),
+            "on another day there is no raise to take back"
+        );
+        assert_eq!(raises.for_day(d, LimitKind::App, "b.exe"), 15);
+    }
+
+    #[test]
+    fn todays_raises_lift_only_the_limits_that_are_on() {
+        let d = day("2026-12-01");
+        let mut raises = AppExtras::default();
+        raises.add(d, LimitKind::App, "*roblox*", 30);
+        raises.add(d, LimitKind::App, "off.exe", 30);
+        raises.add(d, LimitKind::App, "absent.exe", 30);
+        raises.add(d, LimitKind::Group, "Games", 15);
+        raises.add(d, LimitKind::Group, "Off", 15);
+        let mut rules = crate::rules::Rules {
+            app_limits: [
+                ("*roblox*".to_string(), 60),
+                ("off.exe".to_string(), 0),
+                ("minecraft.exe".to_string(), 45),
+            ]
+            .into(),
+            app_groups: vec![group("Games", 120), group("Off", 0)],
+            ..Default::default()
+        };
+
+        raises.apply(d, &mut rules);
+
+        assert_eq!(
+            rules.app_limits["*roblox*"], 90,
+            "a pattern limit, as typed"
+        );
+        assert_eq!(rules.app_limits["off.exe"], 0, "no limit stays no limit");
+        assert_eq!(rules.app_limits["minecraft.exe"], 45, "no raise, no change");
+        assert!(
+            !rules.app_limits.contains_key("absent.exe"),
+            "a raise invents no limit"
+        );
+        assert_eq!(rules.app_groups[0].limit_mins, 135);
+        assert_eq!(rules.app_groups[1].limit_mins, 0, "a group with no limit");
+    }
+
+    #[test]
+    fn another_days_raises_lift_nothing() {
+        let mut raises = AppExtras::default();
+        raises.add(day("2026-11-30"), LimitKind::App, "*roblox*", 30);
+        raises.add(day("2026-11-30"), LimitKind::Group, "Games", 30);
+        let mut rules = crate::rules::Rules {
+            app_limits: [("*roblox*".to_string(), 60)].into(),
+            app_groups: vec![group("Games", 120)],
+            ..Default::default()
+        };
+
+        raises.apply(day("2026-12-01"), &mut rules);
+
+        assert_eq!(rules.app_limits["*roblox*"], 60);
+        assert_eq!(rules.app_groups[0].limit_mins, 120);
+    }
+
+    #[test]
+    fn the_rules_in_force_carry_todays_raise_and_the_saved_rules_never_do() {
+        let mut cfg = with_routines(vec![]);
+        cfg.rules.app_limits = [("*roblox*".to_string(), 60)].into();
+        let d = day("2026-12-01");
+        cfg.app_extra.add(d, LimitKind::App, "*roblox*", 30);
+        let noon = at("2026-12-01T12:00:00+01:00");
+
+        assert_eq!(cfg.rules_in_force(noon, d).app_limits["*roblox*"], 90);
+        assert_eq!(
+            cfg.rules.app_limits["*roblox*"], 60,
+            "the saved limit is untouched"
+        );
+        assert_eq!(
+            cfg.rules_in_force(noon, day("2026-12-02")).app_limits["*roblox*"],
+            60,
+            "and the next day the usual limit is back"
+        );
+    }
+
+    #[test]
+    fn a_raise_reaches_the_same_limit_in_a_routine_while_it_is_in_force() {
+        let mut homework = scheduled("Homework", 30, "16:00", "18:00");
+        homework.rules.app_limits = [("*roblox*".to_string(), 20)].into();
+        let mut cfg = with_routines(vec![homework]);
+        cfg.rules.app_limits = [("*roblox*".to_string(), 60)].into();
+        let d = day("2026-12-01");
+        cfg.app_extra.add(d, LimitKind::App, "*roblox*", 30);
+
+        assert_eq!(
+            cfg.rules_in_force(at("2026-12-01T17:00:00+01:00"), d)
+                .app_limits["*roblox*"],
+            50,
+            "the routine's 20, raised"
+        );
+        assert_eq!(
+            cfg.rules_in_force(at("2026-12-01T19:00:00+01:00"), d)
+                .app_limits["*roblox*"],
+            90,
+            "the everyday 60, raised"
+        );
+    }
+
+    #[test]
+    fn a_config_written_before_raises_existed_loads_with_none() {
+        let cfg: Config = serde_json::from_str(r#"{"port": 8443, "password_hash": "x"}"#)
+            .expect("an old config file");
+        assert_eq!(cfg.app_extra, AppExtras::default());
     }
 }
