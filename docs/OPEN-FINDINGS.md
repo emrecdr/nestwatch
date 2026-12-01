@@ -74,7 +74,7 @@ before the date on this line: this one bounds only how long ago every entry was 
 
 ## Release state
 
-**`v0.12.1`, published 2026-11-18.** Everything below is open against a release that is on the
+**`v0.13.0`, published 2026-12-01.** Everything below is open against a release that is on the
 download page, not against unreleased work — which is what makes the list worth keeping honest
 rather than tidy.
 
@@ -86,7 +86,7 @@ binary attestation.
 What it was **not** verified by: running on the machine it is for. Section H of
 [WINDOWS-TESTING.md](WINDOWS-TESTING.md) carries 83 items across §H1–§H14, 0.11.0's words on
 app groups brought seven more in §D2b, and none of them has executed on Windows (re-measured
-2026-11-18). Which features they cover and what each release added is told once, in that section's
+2026-12-01). Which features they cover and what each release added is told once, in that section's
 preamble, rather than repeated here. Worth stating exactly: **no commit in this repository's history
 has ever recorded a ticked item in that file**, in any section, so all 261 boxes it carries are
 still open. The three gates that were green
@@ -94,6 +94,12 @@ when it shipped are the same three that were green when `install` failed on real
 when `remove_file` turned out not to be exclusive. That is not an argument for distrusting them; it
 is the reason the section below exists and the reason the checklist is the only method here with a
 track record.
+
+**0.13.0 adds no Windows-only code.** Measured with `git diff v0.12.1..HEAD`: of the lines added
+under `src/`, none is in a module that compiles only on Windows or in a `#[cfg(windows)]` item of a
+shared file. What reaches the PC is the enforcer reading today's per-app raises, through
+`Config::rules_in_force`, and the app-stopped notice repeating when the limit that fired changes;
+§H14 covers both.
 
 **0.12.1 adds no Windows-only code.** Measured with `git diff v0.12.0..HEAD`: under `src/` it
 changes the dashboard's style policy in `security.rs`, adds its guard in `web.rs`, and rewords
