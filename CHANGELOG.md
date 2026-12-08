@@ -9,6 +9,60 @@ retracts it. `0.6.0`'s integration note is the first and so far only case.
 
 ## [Unreleased]
 
+### Added
+
+- **Activity: what he does on the PC, by day, week and month.** A new card directly under Today's
+  screen time answers the question the old report made hard: which apps, and for how long. **Every
+  app he used is listed**, not only the ones with a limit, heaviest first, with the time each was
+  the window in front; the first ten show, then **Show all**. **Day**, **Week** (Monday to Sunday)
+  and **Month** tabs, with arrows to step back through anything the install still holds and
+  **Today** to come back; the last tab chosen is remembered on that device. A week or month is a bar
+  per day: its height is the time the daily limit counted, the same figure as Today's screen time,
+  and its colours are the period's four heaviest apps with the rest as **Other**. The day's limit is
+  a dashed line across its bar and a day that went past it has a marker above it, and the key, each
+  bar's label and the day list say "over the limit" in words. Choosing a bar opens that day;
+  choosing an app shows it alone, day by day, with its total and daily average, and for an app with
+  a limit the time that counted toward it. The headline gives the total, the daily average of the
+  finished days and the change in that average against the period before. The new-app notice is
+  about the period on screen. A day the PC was off is hatched, never a zero; a day with screen time
+  but no app figures is an outlined bar labelled so, and a period with none at all says so in a
+  sentence; a period with nothing recorded says so and states no total. A week
+  or month still running keeps empty room for the days to come, so a bar is the same width on
+  Tuesday as on Sunday. In English, Dutch and Turkish, with colours checked for colour-blind readers
+  in the light and dark themes.
+- **Screen time is recorded per hour.** Each day's minutes are now also counted hour by hour, so the
+  Day tab draws when he was on: today from the live tally, and every day after the update from its
+  rollup. A day recorded before this has no hours and says so rather than drawing an empty chart,
+  and so does the day of the update if the PC was used before it: its morning was counted without
+  hours, and drawing it as zeroes would be wrong.
+
+### Changed
+
+- **The Screen time card is replaced by Activity**, and the Today card no longer lists "In front
+  today" and "In the browser today": both are on Activity's Day tab, with the note about the helper
+  that reports them. When that helper has reported nothing today, the Today card still says so under
+  its group and `*` limits, which count the pages it reports. The 7 / 30 / 90 buttons, the
+  pinned-day panels, the "Most-used apps" list and today's session timeline are gone — the tabs, the
+  app view and the hours replace them — and so is the "By category" list, because a group's history
+  counts only limited groups and open rather than on-screen time, and beside an on-screen list it
+  would have shown a second, disagreeing number. A limited group's progress stays on the Today card,
+  and its history stays in the download.
+- **`GET /api/screentime` answers for a calendar period:** `?period=day|week|month&date=YYYY-MM-DD`,
+  both optional (this week by default), in place of `?days=N`. A period that holds today ends with
+  today so far. The comparison is between daily averages (`prev_daily_avg_mins`, replacing
+  `prev_total_mins`), every app with on-screen time is listed up to the 200 a day can hold, and each
+  day carries its `hours`. The phone app does not read this endpoint, and an integration cannot.
+
+### Security
+
+- **`serde_json` 1.0.157, for RUSTSEC-2026-0649, -0650 and -0659**, which turned the supply-chain
+  check red on 2026-12-08. Treated as reachable, not proven: -0650 lets crafted JSON overflow the
+  stack while it is parsed into a `Value`, which would end the service — the enforcer — rather than
+  one request, and it needs serde_json's `raw_value` feature, which axum turns on. Nestwatch parses
+  request bodies, including the child's, so it is not ruled out. The other two need code nestwatch
+  does not have: a `RawValue` read from a map, and a map with `bool` keys. A lockfile-only update
+  within 1.x.
+
 ### Internal
 
 - **`cross-spawn` 7.1.2 in the web tooling, for CVE-2026-137199** (command injection when spawning

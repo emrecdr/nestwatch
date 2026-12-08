@@ -20,8 +20,8 @@
    Over-stripping would be the dangerous direction, and it is covered: the scanner keeps string
    contents, and `every_class_in_the_markup_has_a_rule_in_the_shipped_css` fails loudly if anything
    real ever went missing.
-   The `.js` still matters: the dashboard builds class strings at runtime (stBarClass returns
-   "bg-error"/"bg-primary"/"st-nodata"), named nowhere else. Scanning only *.html would purge them,
+   The `.js` still matters: the dashboard builds class strings at runtime (glanceClass returns
+   "text-success"/"text-warning", shotAgeClass "text-error"), named nowhere else. Scanning only *.html would purge them,
    and the failure is silent — the class reaches the DOM with no rule behind it. */
 @source "../.scan/**/*.{html,js}";
 
@@ -49,39 +49,66 @@
   );
 }
 
-/* Over budget, encoded as a texture rather than only as a colour.
-   `stBarClass` returned `bg-error` against `bg-primary` and that was the *only* over/under cue on
-   the bar — the `ring-2` in the markup marks the pinned day, not the budget. Measured in `dim`:
-   those two are a **1.22** contrast ratio (159,232,141 against 255,174,155), which is identical
-   luminance differing mostly in hue, and green-against-salmon is a red-green confusion pair.
-   WCAG asks 3:1 for a non-text UI component. A screen reader was always told — `stBarTitle` and
-   `stDayLabel` both say "over budget" — so the reader who had neither channel was precisely the
-   sighted colour-blind parent.
-
-   135deg, deliberately the mirror of `.st-nodata`'s 45deg, so "over budget" and "not measured"
-   cannot be confused with each other either. Transparent stripes rather than opaque ones, so the
-   error colour still shows through and keeps its meaning for everyone who can see it.
-
-   Plain CSS, not `@utility`, for the same reason `.st-nodata` is: the class is produced by a
-   method rather than written in the markup, and it must be emitted whether or not the scanner
-   happens to see the name.
-
-   Precisely what that buys, since it is easy to test the wrong thing here (and was): converting
-   this to `@utility` does **not** drop the rule today, because the scanner reads `assets/app.js`
-   via `@source` and `stBarClass` writes the literal string `"st-over"` there. What plain CSS
-   protects against is the day that string stops being literal — a name built as `"st-" + kind`,
-   say — at which point an `@utility` rule is emitted only if something else happens to mention it,
-   and the bar silently renders untextured. `web::tests::the_chart_state_classes_survive_into_the
-   _shipped_stylesheet` catches the rule going missing; nothing catches it being *reachable only by
-   luck*, which is what this line is for. */
-.st-over {
-  background-image: repeating-linear-gradient(
-    135deg,
-    transparent 0 3px,
-    color-mix(in oklab, var(--color-base-content) 30%, transparent) 3px 6px
-  );
+/* The Activity chart: one colour for each of the period's four heaviest apps, and a neutral for the
+   rest. Chosen with the dataviz validator, a step per theme rather than one colour for both:
+   - light, on base-100 #ffffff: #257de0 #f47230 #00b894 #f2a600 pass the lightness band, the chroma
+     floor and colour-blind separation (worst adjacent pair ΔE 11.8, protan). Three sit under 3:1
+     against white, which the validator accepts only with words beside them — and every colour is
+     named in the key, the list and each bar's label.
+   - dim, on base-100 oklch(30.857% 0.023 264.149) ≈ #2a303c: #338ced #e76624 #00a888 #d28e05 pass
+     every check, contrast included. The light steps fail there: #f2a600 is too light for the band.
+   Variables on the same selectors daisyUI puts its own themes on, so the chart follows the theme
+   the page is in — chosen, or the device's. Plain CSS rather than @utility, as for `.st-nodata`:
+   the class names are produced by a method, and must be emitted whether or not the scanner sees
+   them. */
+:root {
+  --act-1: #257de0;
+  --act-2: #f47230;
+  --act-3: #00b894;
+  --act-4: #f2a600;
 }
-
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --act-1: #338ced;
+    --act-2: #e76624;
+    --act-3: #00a888;
+    --act-4: #d28e05;
+  }
+}
+[data-theme="dim"] {
+  --act-1: #338ced;
+  --act-2: #e76624;
+  --act-3: #00a888;
+  --act-4: #d28e05;
+}
+.act-c1 { background-color: var(--act-1); }
+.act-c2 { background-color: var(--act-2); }
+.act-c3 { background-color: var(--act-3); }
+.act-c4 { background-color: var(--act-4); }
+/* "Other": the rest of the apps and the time no app was in front. Also the bar's own fill under
+   its segments, so a measured zero still shows. */
+.act-other { background-color: color-mix(in oklab, var(--color-base-content) 22%, var(--color-base-100)); }
+/* One app shown alone that has no colour of its own in this period. */
+.act-pick { background-color: var(--color-primary); }
+/* Screen time with no app figures: neutral like "Other", told apart from it by a dashed edge, so it
+   cannot be read as one big unnamed app. */
+.act-nofocus {
+  background-color: color-mix(in oklab, var(--color-base-content) 10%, var(--color-base-100));
+  outline: 1px dashed color-mix(in oklab, var(--color-base-content) 55%, transparent);
+  outline-offset: -1px;
+}
+/* The day's limit: a dashed line across the bar, at the limit's height. As a key swatch it is the
+   same line on its own. */
+.act-limit { border-top: 2px dashed var(--color-base-content); }
+/* Over the limit: a marker above the bar — a shape, since colour names apps here. The error colour
+   only reinforces it; the bar's label and the day list say "over the limit" in words. */
+.act-over {
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 6px solid var(--color-error);
+}
 /* Disclosure arrow for the collapsed cards.
    The five rarely-touched panels are <details>, so a parent scrolling a phone passes five headings
    instead of five full cards. Plain <details> needs no JavaScript and stays keyboard- and

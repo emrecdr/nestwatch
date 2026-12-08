@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
-use chrono::{Datelike, NaiveDate, Weekday};
+use chrono::{Datelike, NaiveDate, Timelike, Weekday};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -511,6 +511,14 @@ pub struct Usage {
     /// then start from nothing, as they always did.
     #[serde(default)]
     pub running_secs: BTreeMap<String, u64>,
+    /// Seconds of use in each hour of the day, local time on the trusted clock: `[0]` is midnight
+    /// to one. Counted from the same `delta` as [`Usage::total_secs`], so the hours add up to the
+    /// day. Report-only: the Activity card's Day chart reads it, and nothing that enforces does.
+    ///
+    /// `#[serde(default)]`, so a tally from before this existed still parses; failing would hand
+    /// the child a zeroed budget on upgrade day, the trap `foreground_secs` documents.
+    #[serde(default)]
+    pub hour_secs: [u64; 24],
 }
 
 /// Rule-derived, normalized enforcement targets for one tick — built once by `decide` and shared
@@ -738,11 +746,6 @@ impl Usage {
         Self::load_or_default(&usage_state_path()).read_on(today)
     }
 
-    /// This tally as it reads on `today`: itself when it is today's, otherwise an empty day
-    /// stamped `today`. The one rule for a new day, used both when the tally is loaded
-    /// ([`Usage::load_for_today`]) and when it accrues across midnight (`accrue`), and testable
-    /// without a data directory — the stamp is what the today card shows as its date, and nothing
-    /// else checked it.
     /// Add `delta_secs` to [`Usage::running_secs`] for each of the child's programs in the owner
     /// snapshot `child`, once per name however many copies run. Nothing when nobody is at the
     /// machine (`delta_secs` is 0) or the snapshot is unknown.
@@ -761,6 +764,14 @@ impl Usage {
             names,
             crate::foreground::MAX_APPS,
         );
+    }
+
+    /// Add `delta_secs` to the hour of the day `hour` names, `0..=23`. An hour past 23 is dropped
+    /// rather than indexed: no clock gives one, and indexing with it would panic the enforcer.
+    pub(crate) fn count_hour(&mut self, hour: u32, delta_secs: u64) {
+        if let Some(slot) = self.hour_secs.get_mut(hour as usize) {
+            *slot = slot.saturating_add(delta_secs);
+        }
     }
 
     /// Seconds of today's running count spent in programs `reaches` accepts, summed, and never more
@@ -857,6 +868,11 @@ impl Usage {
         }
     }
 
+    /// This tally as it reads on `today`: itself when it is today's, otherwise an empty day
+    /// stamped `today`. The one rule for a new day, used both when the tally is loaded
+    /// ([`Usage::load_for_today`]) and when it accrues across midnight (`accrue`), and testable
+    /// without a data directory — the stamp is what the today card shows as its date, and nothing
+    /// else checked it.
     fn read_on(self, today: NaiveDate) -> Self {
         if self.day == Some(today) {
             self
@@ -865,6 +881,22 @@ impl Usage {
                 day: Some(today),
                 ..Default::default()
             }
+        }
+    }
+
+    /// The figures a day's row is built from, copied out of this tally. One copy for both the
+    /// rollover and today's live row, so a field added to one cannot be missing from the other.
+    fn pre_rollover(&self) -> PreRollover {
+        PreRollover {
+            day: self.day,
+            total_secs: self.total_secs,
+            per_app_secs: self.per_app_secs.clone(),
+            foreground_secs: self.foreground_secs.clone(),
+            page_secs: self.page_secs.clone(),
+            per_group_secs: self.per_group_secs.clone(),
+            refused: self.refused,
+            unmeasured: self.unmeasured,
+            hour_secs: self.hour_secs,
         }
     }
 
@@ -1070,6 +1102,9 @@ pub struct Tick {
     pub now: Instant,
     /// Local calendar day (for the daily reset).
     pub today: NaiveDate,
+    /// The local hour of this tick, `0..=23`, from the same trusted-clock reading as `today`: the
+    /// hour [`Usage::hour_secs`] counts it into.
+    pub hour: u32,
     /// How much time this tick represents (added to the usage tally).
     pub interval: Duration,
     /// Grace/warning countdown before the budget action fires.
@@ -1222,9 +1257,10 @@ pub enum RuleAction {
 
 /// The day's tally as it stood *before* a tick ran — the numbers a rollover row describes.
 ///
-/// Produced only by [`RulesEnforcer::decide_after_snapshot`] and [`RulesEnforcer::stand_down`],
-/// which is the point: these values are unrecoverable once the tick has run, so there is no way to
-/// ask for them too late.
+/// Produced by [`RulesEnforcer::decide_after_snapshot`] and [`RulesEnforcer::stand_down`] for the
+/// day a tick ends, which is the point: these values are unrecoverable once the tick has run, so
+/// there is no way to ask for them too late. [`live_row`] takes one of today so far, from a copy
+/// of the tally that nothing will change.
 #[derive(Default)]
 pub struct PreRollover {
     pub day: Option<NaiveDate>,
@@ -1244,6 +1280,8 @@ pub struct PreRollover {
     /// The day was paused from start to end, so it has no figures to report. See
     /// [`Usage::unmeasured`].
     pub unmeasured: bool,
+    /// Seconds of use in each hour of the day. See [`Usage::hour_secs`].
+    pub hour_secs: [u64; 24],
 }
 
 /// Deadline-based budget state machine (mirrors `curfew::Enforcer`), plus the running tally.
@@ -1324,16 +1362,7 @@ impl RulesEnforcer {
     /// [`decide_after_snapshot`](Self::decide_after_snapshot) and [`stand_down`](Self::stand_down),
     /// so the two cannot describe a day differently.
     fn snapshot(&self) -> PreRollover {
-        PreRollover {
-            day: self.usage.day,
-            total_secs: self.usage.total_secs,
-            per_app_secs: self.usage.per_app_secs.clone(),
-            foreground_secs: self.usage.foreground_secs.clone(),
-            page_secs: self.usage.page_secs.clone(),
-            per_group_secs: self.usage.per_group_secs.clone(),
-            refused: self.usage.refused,
-            unmeasured: self.usage.unmeasured,
-        }
+        self.usage.pre_rollover()
     }
 
     /// Take the pre-rollover snapshot and run [`decide`](Self::decide) in one call.
@@ -1496,6 +1525,7 @@ impl RulesEnforcer {
         self.usage.seed_pools(t.today, &targets, &t.check_programs);
         self.usage.accrue(t.today, delta, &running, &targets);
         self.usage.count_running(delta, t.child_processes.as_ref());
+        self.usage.count_hour(t.hour, delta);
 
         // Groups whose shared pool is spent, in configuration order. Their members are killed on
         // sight below.
@@ -1994,6 +2024,24 @@ fn rollup_row(prev: &PreRollover, date: NaiveDate, budget: Option<u32>) -> Value
         "groups".into(),
         Value::Object(per_app_minutes(&prev.per_group_secs)),
     );
+    // Minutes in each hour, rounded to the nearest so a day of short stretches charts close to
+    // its total. Written only when the hours hold every second of the day, which every tick of
+    // this build keeps true: on the day the update is installed the morning was counted by a
+    // build that kept no hours, and charting it as zeroes, in the row kept for that day for good,
+    // is the absent-as-zero this report exists to avoid. An absent key is how a row says "not
+    // recorded", as an older build's does — the same rule as the maps above.
+    let counted = prev
+        .hour_secs
+        .iter()
+        .fold(0u64, |sum, s| sum.saturating_add(*s));
+    if counted == prev.total_secs {
+        let hours: Vec<u64> = prev
+            .hour_secs
+            .iter()
+            .map(|secs| secs.saturating_add(30) / 60)
+            .collect();
+        row.insert("hours".into(), Value::from(hours));
+    }
     // What the day refused, kept only when there was something to keep.
     //
     // Omitted on a quiet day rather than written as three zeros, and the reason is the same
@@ -2026,6 +2074,29 @@ fn rollover_row(prev: &PreRollover, today: NaiveDate, budget: Option<u32>) -> Op
     } else {
         Some(rollup_row(prev, ended, budget))
     }
+}
+
+/// Today so far, as the row it will be written as at midnight: the Activity card shows today with
+/// the same reader as every finished day.
+///
+/// `None` when the tally is not today's (no tick has run today, so today is unmeasured so far)
+/// or today was paused from its start (measured nothing, which is not a measured zero). `budget`
+/// is the one in force, as the enforcer records it.
+pub fn live_row(usage: &Usage, today: NaiveDate, budget: Option<u32>) -> Option<Value> {
+    (usage.day == Some(today) && !usage.unmeasured)
+        .then(|| rollup_row(&usage.pre_rollover(), today, budget))
+}
+
+/// [`live_row`] for the tally on disk, up to one tick behind the enforcer's own copy.
+///
+/// Read raw rather than through [`Usage::load_for_today`], which stamps an earlier day's tally as
+/// today's and so would turn "no tick has run today" into a day of zeroes.
+pub fn load_live_row(today: NaiveDate, budget: u32) -> Option<Value> {
+    live_row(
+        &Usage::load_or_default(&usage_state_path()),
+        today,
+        Some(budget),
+    )
 }
 
 /// The row for a day the rules were paused from start to end, kept only for what it refused.
@@ -2130,7 +2201,10 @@ pub async fn run_rules_enforcer(
 
         // `accounting_day` may hold the previous date if the clock just jumped — a rollover
         // wipes the tally, so it needs a monotonic sanity check, not just a trusted clock.
-        let today = enforcer.accounting_day(crate::config::today(), now);
+        // One reading of the trusted clock for the day, the hour and the rules below, so a tick at
+        // midnight cannot count its hour into a day it does not belong to.
+        let at = crate::clock::now();
+        let today = enforcer.accounting_day(at.date_naive(), now);
         // Snapshot the config under the lock, then drop the guard before any await.
         // `port` and the curfew reading come out of the same guard the tick already takes, rather
         // than a second acquisition later — they feed `ask_hint`, which needs both.
@@ -2139,8 +2213,8 @@ pub async fn run_rules_enforcer(
             // `rules_in_force`, not `rules`: a routine whose schedule covers this instant is the
             // policy in force, and this is the tick that enforces it. The trusted clock rather than
             // `Local::now`, for the reason `Curfew::is_active_now` gives — a schedule is exactly
-            // what shifting the time zone would be used to step outside of.
-            let at = crate::clock::now();
+            // what shifting the time zone would be used to step outside of. `at` is the reading
+            // `today` came from.
             let adjustments =
                 Adjustments::new(guard.extra.for_day(today), gate_ceiling(&guard, today));
             (
@@ -2298,6 +2372,7 @@ pub async fn run_rules_enforcer(
             Tick {
                 now: Instant::now(),
                 today,
+                hour: at.hour(),
                 interval: elapsed,
                 warn: Duration::from_secs(rules.warn_secs as u64),
                 slack: CHECK_INTERVAL,
@@ -2870,6 +2945,13 @@ mod tests {
         NaiveDate::from_ymd_opt(2026, 7, 9).unwrap()
     }
 
+    /// The report's period for the day before `today`: where a row just rolled over is read back.
+    fn yesterday(today: NaiveDate) -> crate::screentime::Period {
+        let day = today.pred_opt().expect("a representable day before");
+        crate::screentime::Period::containing(crate::screentime::PeriodKind::Day, day, today)
+            .expect("a representable period")
+    }
+
     const TICK: Duration = Duration::from_secs(30);
     const SLACK: Duration = Duration::from_secs(30);
     const WARN: Duration = Duration::from_secs(60);
@@ -2885,6 +2967,7 @@ mod tests {
         Tick {
             now,
             today: day(),
+            hour: 12,
             interval: TICK,
             warn: WARN,
             slack: SLACK,
@@ -3572,6 +3655,192 @@ mod tests {
         assert_eq!(u.per_app_secs["game.exe"], 30);
     }
 
+    /// The hours the day was spread over, for the Activity card's Day chart. An hour past 23
+    /// cannot come from a clock, and indexing with it would panic the enforcer, so it is dropped.
+    #[test]
+    fn count_hour_adds_to_its_hour_and_ignores_an_hour_past_23() {
+        let mut u = Usage::default();
+        u.count_hour(23, 30);
+        assert_eq!(u.hour_secs[23], 30);
+        u.count_hour(24, 30);
+        assert_eq!(
+            u.hour_secs.iter().sum::<u64>(),
+            30,
+            "hour 24 must be dropped"
+        );
+        u.count_hour(23, 30);
+        assert_eq!(u.hour_secs[23], 60, "an hour's seconds accumulate");
+    }
+
+    /// Hours belong to the day they were counted on: the first tick after midnight starts hour 0
+    /// of a fresh day rather than adding to yesterday's evening.
+    #[test]
+    fn the_hours_reset_with_the_day() {
+        let mut u = Usage::default();
+        u.accrue(day(), 30, &BTreeSet::new(), &Targets::default());
+        u.count_hour(5, 60);
+        let next = day().succ_opt().expect("a representable next day");
+        u.accrue(next, 30, &BTreeSet::new(), &Targets::default());
+        u.count_hour(0, 30);
+        assert_eq!(u.hour_secs[5], 0, "yesterday's hours must not carry over");
+        assert_eq!(u.hour_secs[0], 30);
+    }
+
+    /// A tally saved by a build that had no hours must still load. Failing to parse would hand
+    /// the child a zeroed budget on upgrade day, the trap `foreground_secs` documents.
+    #[test]
+    fn a_tally_written_before_hours_existed_still_parses() {
+        let u: Usage =
+            serde_json::from_str(r#"{"day":"2026-12-01","total_secs":120,"per_app_secs":{}}"#)
+                .expect("an old tally parses");
+        assert_eq!(u.hour_secs, [0; 24]);
+        assert_eq!(u.total_secs, 120);
+    }
+
+    /// Hours are counted from the same `delta` as the day's total, so they add up to it; a tick
+    /// with nobody at the machine counts nothing in either.
+    #[test]
+    fn decide_counts_an_active_tick_into_its_hour() {
+        let rules = budget(60);
+        let mut e = RulesEnforcer::new(Usage::default());
+        let now = Instant::now();
+        e.decide(
+            &rules,
+            &[],
+            Tick {
+                hour: 14,
+                ..tk(now, 0)
+            },
+        );
+        assert_eq!(e.usage.hour_secs[14], 30);
+        assert_eq!(
+            e.usage.hour_secs.iter().sum::<u64>(),
+            e.usage.total_secs,
+            "the hours add up to the day"
+        );
+        e.decide(
+            &rules,
+            &[],
+            Tick {
+                hour: 15,
+                ..tk_active(now, 0, false)
+            },
+        );
+        assert_eq!(
+            e.usage.hour_secs[15], 0,
+            "nobody at the machine, nothing counted"
+        );
+    }
+
+    /// The row written when a day ends carries that day's hours, and the tick that ends it starts
+    /// the new day's hour 0 from nothing.
+    #[test]
+    fn a_rollover_row_carries_the_ended_days_hours() {
+        let rules = budget(600);
+        let mut e = RulesEnforcer::new(Usage::default());
+        let now = Instant::now();
+        e.decide(
+            &rules,
+            &[],
+            Tick {
+                hour: 21,
+                ..tk(now, 0)
+            },
+        );
+        let next = day().succ_opt().expect("a representable next day");
+        let (prev, _) = e.decide_after_snapshot(
+            &rules,
+            &[],
+            Tick {
+                today: next,
+                hour: 0,
+                ..tk(now + TICK, 0)
+            },
+        );
+        let row = rollover_row(&prev, next, None).expect("the ended day writes its row");
+        assert_eq!(row["hours"][21], 1, "thirty seconds round to one minute");
+        assert_eq!(
+            e.usage.hour_secs[0], 30,
+            "the new day's first tick is its hour 0"
+        );
+        assert_eq!(e.usage.hour_secs[21], 0);
+    }
+
+    /// Today as the Activity card shows it: the live tally in exactly the shape a finished day is
+    /// written in, so the card reads one kind of row whichever day it is showing.
+    #[test]
+    fn live_row_is_todays_tally_in_the_rollup_shape() {
+        let mut hour_secs = [0u64; 24];
+        hour_secs[15] = 3_600;
+        let usage = Usage {
+            day: Some(day()),
+            total_secs: 3_600,
+            foreground_secs: [("roblox.exe".to_string(), 1_200)].into(),
+            hour_secs,
+            ..Default::default()
+        };
+        let row = live_row(&usage, day(), Some(90)).expect("today's tally is today's row");
+        assert_eq!(row["date"], day().to_string());
+        assert_eq!(row["minutes_used"], 60);
+        assert_eq!(row["focused"]["roblox.exe"], 20);
+        assert_eq!(row["hours"][15], 60);
+        assert_eq!(row["budget"], 90);
+    }
+
+    /// A tally still holding an earlier day says nothing about today: no tick has run today, so
+    /// today is unmeasured so far, not a day of zeroes.
+    #[test]
+    fn live_row_is_none_for_a_tally_from_another_day() {
+        let usage = Usage {
+            day: Some(day()),
+            total_secs: 600,
+            ..Default::default()
+        };
+        let tomorrow = day().succ_opt().expect("a representable next day");
+        assert!(
+            live_row(&usage, tomorrow, None).is_none(),
+            "an earlier day's tally is not today's"
+        );
+        assert!(live_row(&usage, day(), None).is_some());
+    }
+
+    /// A day paused from its start has measured nothing, which is not the same as a measured zero.
+    #[test]
+    fn live_row_is_none_for_a_day_paused_from_the_start() {
+        let usage = Usage {
+            day: Some(day()),
+            unmeasured: true,
+            ..Default::default()
+        };
+        assert!(live_row(&usage, day(), None).is_none());
+    }
+
+    /// On the day the update is installed, the morning was counted by a build that kept no hours:
+    /// the tally's total holds it and its hours do not. Drawn as written, the morning would chart
+    /// as zeroes, and in the row kept for that day for good. Hours that do not add up to the day are
+    /// left out, so the day says it has none, as every day before the update does.
+    #[test]
+    fn hours_are_written_only_when_they_add_up_to_the_day() {
+        let with = |total_secs: u64| {
+            let mut usage = Usage {
+                day: Some(day()),
+                total_secs,
+                ..Default::default()
+            };
+            usage.count_hour(20, 600);
+            live_row(&usage, day(), None).expect("a measured day")
+        };
+        assert!(
+            with(3_600).get("hours").is_none(),
+            "a morning before the update"
+        );
+        assert_eq!(with(600)["hours"][20], 10, "every second has its hour");
+        assert!(
+            with(599).get("hours").is_none(),
+            "hours past the day's total are not the day's either"
+        );
+    }
+
     /// The live panel is ordered by time, capped, and drops what would render as a zero.
     #[test]
     fn todays_focus_list_is_heaviest_first_capped_and_free_of_zero_rows() {
@@ -4252,7 +4521,7 @@ mod tests {
             assert!(row.get(key).is_none(), "a paused day wrote `{key}`: {row}");
         }
         // And the report reads that day as not measured rather than as a day of no use.
-        let report = crate::screentime::build_report(&[row], sat, 1);
+        let report = crate::screentime::build_report(&[row], None, sat, &yesterday(sat));
         assert_eq!(
             report.measured_days, 0,
             "a paused day was reported as measured"
@@ -4381,7 +4650,12 @@ mod tests {
         );
 
         // Read it back the way the report does, with a window ending on the day just written.
-        let report = crate::screentime::build_report(&[row], day().succ_opt().unwrap(), 1);
+        let report = crate::screentime::build_report(
+            &[row],
+            None,
+            day().succ_opt().unwrap(),
+            &yesterday(day().succ_opt().unwrap()),
+        );
 
         assert_eq!(report.days.len(), 1);
         assert_eq!(report.days[0].date, day().to_string());
@@ -4404,13 +4678,46 @@ mod tests {
             day(),
             None,
         ); // 240 min, budget unknown
-        let report = crate::screentime::build_report(&[row], day().succ_opt().unwrap(), 1);
+        let report = crate::screentime::build_report(
+            &[row],
+            None,
+            day().succ_opt().unwrap(),
+            &yesterday(day().succ_opt().unwrap()),
+        );
 
         assert_eq!(report.days[0].minutes_used, Some(240));
         assert_eq!(report.days[0].budget, None);
         assert!(
             !report.days[0].over_budget,
             "an unknown budget must never produce an over-budget verdict"
+        );
+    }
+
+    /// Minutes per hour, rounded to the nearest rather than down: rounding down would lose up to a
+    /// minute an hour, and a day of short sessions would chart as far less than its total.
+    #[test]
+    fn rollup_row_writes_minutes_per_hour_rounded_to_the_nearest() {
+        let mut hour_secs = [0u64; 24];
+        hour_secs[9] = 89;
+        hour_secs[10] = 90;
+        hour_secs[11] = 29;
+        hour_secs[12] = 30;
+        let row = rollup_row(
+            &PreRollover {
+                hour_secs,
+                // The day's total is its hours' sum, as every tick keeps it.
+                total_secs: 89 + 90 + 29 + 30,
+                ..Default::default()
+            },
+            day(),
+            None,
+        );
+        let hours = row["hours"].as_array().expect("hours is an array");
+        assert_eq!(hours.len(), 24);
+        let at = |h: usize| hours[h].as_u64();
+        assert_eq!(
+            (at(9), at(10), at(11), at(12)),
+            (Some(1), Some(2), Some(0), Some(1))
         );
     }
 
@@ -6076,6 +6383,7 @@ mod tests {
             refused: Default::default(),
             unmeasured: false,
             running_secs: Default::default(),
+            hour_secs: Default::default(),
         };
         usage.per_app_secs.insert("game.exe".into(), 20 * 60); // normalized key
         // +30 granted → effective budget 150, used 47 → remaining 103.
@@ -6115,6 +6423,7 @@ mod tests {
             refused: Default::default(),
             unmeasured: false,
             running_secs: Default::default(),
+            hour_secs: Default::default(),
         };
         let s = today_summary(
             &rules,
@@ -6146,6 +6455,7 @@ mod tests {
             refused: Default::default(),
             unmeasured: false,
             running_secs: Default::default(),
+            hour_secs: Default::default(),
         };
         let s = today_summary(
             &rules,
@@ -6178,6 +6488,7 @@ mod tests {
             refused: Default::default(),
             unmeasured: false,
             running_secs: Default::default(),
+            hour_secs: Default::default(),
         };
         let s = today_summary(
             &rules,
@@ -6213,6 +6524,7 @@ mod tests {
             refused: Default::default(),
             unmeasured: false,
             running_secs: Default::default(),
+            hour_secs: Default::default(),
         };
 
         let fresh = today_summary(

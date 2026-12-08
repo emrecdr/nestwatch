@@ -149,8 +149,8 @@
             <!-- `btn-active`, not `btn-primary`. The primary colour means "this is the action to
                  take" and is spent on Save, Take screenshot, Generate code. A theme choice is
                  *state*, not an action, and painting it the same green put a call-to-action pill
-                 behind a moon — which read as wrong before anyone could say why. The report's
-                 7/30/90 selector had the same misuse and is now consistent with this.
+                 behind a moon — which read as wrong before anyone could say why. The Activity card's
+                 Day / Week / Month tabs follow the same rule.
                  Auto first and default: the stylesheet already follows the device, and this only
                  exists for when that setting is wrong for the moment — a parent checking at night
                  on a phone still in light mode. Three buttons rather than a two-way toggle for the
@@ -673,53 +673,6 @@
                 </div>
               </template>
 
-              <!-- Focus figures for today.
-                   These are measured every thirty seconds and written to the tally, and until now
-                   reached a parent only in the next morning's rollup — a full day after the evening
-                   they describe. Guarded on `today?.` because `today` is null until the first
-                   response arrives; an unguarded read here throws at runtime where no Rust test can
-                   see it, which is how the chart shipped drawing nothing. -->
-              <template x-if="focusMissing">
-                <p class="mt-2 text-sm opacity-70" x-text="t('noFocusFiguresTodayTime')"></p>
-              </template>
-
-              <template x-if="hasFocused">
-                <div class="mt-2">
-                  <span class="text-sm" x-text="t('inFrontToday')"></span>
-                  <div class="mt-1 flex flex-col gap-1">
-                    <template x-for="a in today.focused" :key="a.name">
-                      <div class="flex items-center gap-2 text-sm">
-                        <span class="w-48 truncate" :title="a.name" x-text="appLabel(a.name)"></span>
-                        <span class="opacity-70"><span x-text="a.minutes"></span> <span x-text="t('min')"></span></span>
-                      </div>
-                    </template>
-                  </div>
-                  <p class="mt-1 text-xs opacity-60" x-text="t('timeEachAppSpentAs')"></p>
-                </div>
-              </template>
-
-              <template x-if="hasPages">
-                <div class="mt-2">
-                  <span class="text-sm" x-text="t('inTheBrowserToday')"></span>
-                  <div class="mt-1 flex flex-col gap-1">
-                    <template x-for="pg in today.pages" :key="pg.name">
-                      <div class="flex items-center gap-2 text-sm">
-                        <span class="w-48 truncate" x-text="pg.name"></span>
-                        <!-- The badge carries the portal's NAME, so the text is the signal and the
-                             colour only reinforces it. A badge distinguished by colour alone would
-                             repeat the defect measured on the over-budget bar and the cadence
-                             buttons -- see docs/DECLINED-OPTIONS.md. -->
-                        <template x-if="gamePortal(pg.name)">
-                          <span class="badge badge-sm badge-warning" x-text="gamePortal(pg.name)"></span>
-                        </template>
-                        <span class="opacity-70"><span x-text="pg.minutes"></span> <span x-text="t('min')"></span></span>
-                      </div>
-                    </template>
-                  </div>
-                  <p class="mt-1 text-xs opacity-60" x-text="t('theTitleEachPageGave')"></p>
-                </div>
-              </template>
-
               <!-- Group (shared pool) usage -->
               <template x-if="hasGroups">
                 <div class="mt-2">
@@ -759,6 +712,297 @@
                   </div>
                 </div>
               </template>
+              <!-- With no focus figures today, a group or `*` limit above has counted programs but
+                   not the pages the helper would have reported. -->
+              <template x-if="todayFocusNote()">
+                <p class="mt-2 text-sm opacity-70" x-text="todayFocusNote()"></p>
+              </template>
+            </div>
+          </section>
+
+          <!-- Activity: which apps, and for how long, for one day, week or month.
+               Directly under Today's screen time, because it is the same question asked further
+               back. Every figure, word and class comes from an `act*` method in app.js; the markup
+               computes nothing, which is what lets `app.test.js` test the card without a browser
+               and keeps every expression in the form Alpine's CSP build accepts (O8). -->
+          <section class="card bg-base-100 shadow md:col-span-2" aria-labelledby="act-heading">
+            <div class="card-body">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h2 id="act-heading" class="card-title text-base">
+                  <span x-text="t('activity')"></span>
+                  <span x-show="loadingScreentime" class="loading loading-spinner loading-xs"></span>
+                </h2>
+                <div class="join" role="group" :aria-label="t('actPeriodChoice')">
+                  <button type="button" class="btn btn-sm join-item"
+                          :class="actPeriod === 'day' ? 'btn-active' : 'btn-ghost'"
+                          :aria-pressed="actPeriod === 'day'"
+                          @click="setActPeriod('day')" x-text="t('actDay')"></button>
+                  <button type="button" class="btn btn-sm join-item"
+                          :class="actPeriod === 'week' ? 'btn-active' : 'btn-ghost'"
+                          :aria-pressed="actPeriod === 'week'"
+                          @click="setActPeriod('week')" x-text="t('actWeek')"></button>
+                  <button type="button" class="btn btn-sm join-item"
+                          :class="actPeriod === 'month' ? 'btn-active' : 'btn-ghost'"
+                          :aria-pressed="actPeriod === 'month'"
+                          @click="setActPeriod('month')" x-text="t('actMonth')"></button>
+                </div>
+              </div>
+
+              <div class="mt-2 flex flex-wrap items-center gap-2">
+                <button type="button" class="btn btn-ghost btn-sm" @click="actBack()"
+                        :disabled="!screentime.from" :aria-label="t('actPrevious')">‹</button>
+                <span class="min-w-0 flex-1 text-center text-sm font-semibold" aria-live="polite"
+                      aria-atomic="true" x-text="actTitle()"></span>
+                <button type="button" class="btn btn-ghost btn-sm" @click="actForward()"
+                        :disabled="!screentime.from || screentime.includes_today"
+                        :aria-label="t('actNext')">›</button>
+                <template x-if="actDate !== null && !screentime.includes_today">
+                  <button type="button" class="btn btn-outline btn-sm" @click="actGoToday()"
+                          x-text="t('actToday')"></button>
+                </template>
+                <!-- A plain link, not a fetch: the response carries
+                     `Content-Disposition: attachment`, so the browser saves it and the session
+                     cookie rides along on a same-origin navigation. No blob handling, no
+                     JavaScript that can fail silently. Here because this is the data being
+                     exported — a parent who wants to keep these figures is looking at them. -->
+                <a class="btn btn-ghost btn-sm" href="/api/export" download
+                   :title="t('actDownloadTitle')" x-text="t('download')"></a>
+              </div>
+
+              <template x-if="stEnforcementStale()">
+                <div role="status" class="alert alert-warning mt-2 py-2 text-sm">
+                  <span x-text="t('enforcementMayNotHaveBeen')"></span>
+                </div>
+              </template>
+
+              <div class="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
+                <span class="font-semibold" x-show="actTotalLabel()" x-text="actTotalLabel()"></span>
+                <span x-show="actAvgLabel()" x-text="actAvgLabel()"></span>
+                <span class="opacity-70" x-show="actChangeLabel()" x-text="actChangeLabel()"></span>
+              </div>
+
+              <template x-if="actEmptyNote()">
+                <p class="mt-2 text-sm opacity-70" x-text="actEmptyNote()"></p>
+              </template>
+
+              <!-- One app on its own: its total, the time its limit counted if it has one, and a way
+                   back to every app. -->
+              <template x-if="actApp !== null">
+                <div class="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-base-200 px-3 py-2 text-sm">
+                  <span class="font-semibold" :title="actApp" x-text="appLabel(actApp)"></span>
+                  <span x-text="actAppSummary()"></span>
+                  <span class="opacity-70" x-show="actOpenTimeLabel(actApp)" x-text="actOpenTimeLabel(actApp)"></span>
+                  <template x-if="screentime.period === 'day'">
+                    <button type="button" class="btn btn-ghost btn-xs" @click="setActPeriod('week')"
+                            x-text="t('actSeeItsWeek')"></button>
+                  </template>
+                  <button type="button" class="btn btn-ghost btn-xs" @click="toggleActApp(actApp)"
+                          x-text="t('actShowEveryApp')"></button>
+                </div>
+              </template>
+
+              <!-- The Day tab: minutes in each hour. A picture with its numbers in a list beside it,
+                   so the hours are readable without seeing the bars. -->
+              <template x-if="screentime.period === 'day'">
+                <div class="mt-3">
+                  <template x-if="actHours">
+                    <div>
+                      <div class="flex h-28 w-full items-end gap-px" role="img" :aria-label="t('actHoursChart')">
+                        <template x-for="x in actHours" :key="x.h">
+                          <div class="min-w-0 flex-1 rounded-t-sm bg-primary" :style="actHourStyle(x)"
+                               :title="actHourLabel(x)"></div>
+                        </template>
+                      </div>
+                      <div class="mt-1 flex justify-between text-xs opacity-60" aria-hidden="true">
+                        <span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span>
+                      </div>
+                      <ul class="sr-only">
+                        <template x-for="x in actHours" :key="x.h">
+                          <li x-text="actHourLabel(x)"></li>
+                        </template>
+                      </ul>
+                    </div>
+                  </template>
+                  <template x-if="!actHours && screentime.measured_days > 0">
+                    <p class="text-sm opacity-70" x-text="t('actNoHours')"></p>
+                  </template>
+                </div>
+              </template>
+
+              <!-- Week and Month: a bar per day, its height the day's total and its colours the
+                   period's top apps. The bars are HTML, not SVG, and must stay that way: a
+                   <template> inside <svg> is parsed into the SVG namespace, Alpine cannot read it,
+                   and the chart renders nothing (`web::tests::no_alpine_template_inside_svg`).
+                   Each bar is a button that opens its day. -->
+              <template x-if="screentime.period === 'week' || screentime.period === 'month'">
+                <div class="mt-3">
+                  <div class="flex h-32 w-full items-end gap-0.5 pt-2" role="group" :aria-label="t('actDaysChart')">
+                    <template x-for="d in screentime.days" :key="d.date">
+                      <button type="button" class="relative flex h-full min-w-0 flex-1 flex-col justify-end"
+                              :title="actBarLabel(d)" :aria-label="actBarLabel(d)" @click="actOpenDay(d.date)">
+                        <span class="flex w-full flex-col-reverse gap-px overflow-hidden rounded-t-sm"
+                              :class="actBarClass(d)" :style="actBarStyle(d)">
+                          <template x-for="(s, i) in actSegments(d)" :key="i">
+                            <span class="block w-full shrink-0" :class="s.cls" :style="actSegmentStyle(s)"></span>
+                          </template>
+                        </span>
+                        <template x-if="actBudgetPct(d) !== null">
+                          <span class="pointer-events-none absolute inset-x-0" :class="actLimitClass()" :style="actBudgetStyle(d)"
+                                aria-hidden="true"></span>
+                        </template>
+                        <template x-if="actOverLimit(d)">
+                          <span class="pointer-events-none absolute left-1/2 -translate-x-1/2" :class="actOverClass()"
+                                :style="actOverStyle(d)" aria-hidden="true"></span>
+                        </template>
+                      </button>
+                    </template>
+                    <!-- The days still to come, kept as empty room so a bar's width never says how
+                         far into the week it is (`actComing`). -->
+                    <template x-for="c in actComing" :key="c.date">
+                      <span class="h-full min-w-0 flex-1" aria-hidden="true"></span>
+                    </template>
+                  </div>
+                  <div class="mt-1 flex w-full gap-0.5 text-center text-xs opacity-60" aria-hidden="true">
+                    <template x-for="d in screentime.days" :key="d.date">
+                      <span class="min-w-0 flex-1" x-text="actBarCaption(d)"></span>
+                    </template>
+                    <template x-for="c in actComing" :key="c.date">
+                      <span class="min-w-0 flex-1" x-text="actBarCaption(c)"></span>
+                    </template>
+                  </div>
+                </div>
+              </template>
+
+              <!-- The key, painted by the methods that paint the bars (see `actLegend`). -->
+              <div class="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs"
+                   x-show="screentime.period === 'week' || screentime.period === 'month'">
+                <template x-for="k in actLegend" :key="k.cls">
+                  <span class="flex items-center gap-1"><span class="inline-block h-3 w-4 rounded-sm" :class="k.cls"
+                        aria-hidden="true"></span><span x-text="k.label"></span></span>
+                </template>
+              </div>
+
+              <!-- New in this period. Three states the card must keep apart: `null` (could not tell)
+                   shows nothing; a quiet period says so in words; a stopped check is an alert. Only
+                   a find gets the panel, because a warning that appears every day stops being read.
+                   `x-if` (not x-show) so `firstSeen.apps` is never evaluated while it is null. -->
+              <template x-if="showFirstSeen">
+                <div class="mt-3 rounded-lg border border-warning/40 bg-warning/10 p-3">
+                  <div class="flex flex-wrap items-baseline gap-2">
+                    <span class="text-sm font-semibold" x-text="firstSeenHeading()"></span>
+                    <span class="text-xs opacity-70" x-text="firstSeenNote()"></span>
+                  </div>
+                  <ul class="mt-1 space-y-0.5">
+                    <template x-for="a in firstSeen.apps" :key="a.name">
+                      <li class="flex justify-between text-sm">
+                        <span :title="a.name" x-text="appLabel(a.name)"></span>
+                        <span class="opacity-70" x-text="fmtDuration(a.minutes)"></span>
+                      </li>
+                    </template>
+                  </ul>
+                </div>
+              </template>
+              <template x-if="showFirstSeenQuiet">
+                <p class="mt-3 text-sm opacity-70" x-text="firstSeenQuietNote()"></p>
+              </template>
+              <template x-if="showFirstSeenStopped">
+                <div role="status" class="alert alert-warning mt-3 py-2 text-sm">
+                  <span x-text="firstSeenStoppedNote()"></span>
+                </div>
+              </template>
+
+              <!-- A period with screen time and no app figures at all says why the list below is
+                   missing, whatever the tab. -->
+              <template x-if="actNoFocusNote()">
+                <p class="mt-3 text-sm opacity-70" x-text="actNoFocusNote()"></p>
+              </template>
+
+              <!-- Every app with on-screen time, heaviest first. Choosing one shows it alone. -->
+              <template x-if="actAppCount > 0">
+                <div class="mt-4">
+                  <h3 class="text-sm font-semibold" x-text="actAppsHeading()"></h3>
+                  <ul class="mt-1 flex flex-col gap-0.5">
+                    <template x-for="a in actApps" :key="a.name">
+                      <li>
+                        <!-- On a phone the bar takes its own line under the name; on one line it
+                             was squeezed to a dot between the name and the minutes. -->
+                        <button type="button"
+                                class="flex w-full flex-wrap items-center gap-x-2 gap-y-1 rounded px-1 py-0.5 text-left text-sm hover:bg-base-200 sm:flex-nowrap"
+                                :class="actApp === a.name ? 'bg-base-200' : ''"
+                                :aria-pressed="actApp === a.name" @click="toggleActApp(a.name)">
+                          <span class="inline-block h-3 w-3 shrink-0 rounded-sm" :class="a.cls" aria-hidden="true"></span>
+                          <span class="min-w-0 flex-1 truncate sm:w-40 sm:flex-none" :title="a.name" x-text="appLabel(a.name)"></span>
+                          <span class="order-last h-2 basis-full overflow-hidden rounded bg-base-200 sm:order-none sm:basis-auto sm:flex-1"
+                                aria-hidden="true"><span
+                                class="block h-full rounded bg-base-content/40" :style="actAppBarStyle(a)"></span></span>
+                          <span class="shrink-0 text-right opacity-70 sm:w-24" x-text="fmtDuration(a.minutes)"></span>
+                        </button>
+                      </li>
+                    </template>
+                  </ul>
+                  <template x-if="actHasMore">
+                    <button type="button" class="btn btn-ghost btn-xs mt-1" @click="actShowAll = true"
+                            x-text="actShowAllLabel()"></button>
+                  </template>
+                </div>
+              </template>
+
+              <template x-if="screentime.page_totals && screentime.page_totals.length">
+                <div class="mt-4">
+                  <h3 class="text-sm font-semibold" x-text="t('inTheBrowser')"></h3>
+                  <ul class="mt-1 flex flex-col gap-0.5">
+                    <template x-for="p in screentime.page_totals" :key="p.name">
+                      <li class="flex items-center gap-2 text-sm">
+                        <span class="min-w-0 flex-1 truncate" x-text="p.name"></span>
+                        <!-- The badge carries the portal's NAME, so the text is the signal and the
+                             colour only reinforces it. -->
+                        <template x-if="gamePortal(p.name)">
+                          <span class="badge badge-sm badge-warning" x-text="gamePortal(p.name)"></span>
+                        </template>
+                        <span class="opacity-70" x-text="fmtDuration(p.minutes)"></span>
+                      </li>
+                    </template>
+                  </ul>
+                  <p class="mt-1 text-xs opacity-60" x-text="t('theTitleEachPageGave')"></p>
+                </div>
+              </template>
+
+              <!-- The text alternative for the bars, newest first because a scrolling list reads
+                   better with "now" at the top. Each date is a full-width button that opens its day,
+                   which is also the WCAG 2.2 SC 2.5.8 answer for the chart: a month's bars are
+                   narrower than the 24px target minimum, and this row is the equivalent control of
+                   the success criterion's exception. -->
+              <template x-if="screentime.days.length > 1">
+                <div class="mt-4">
+                  <h3 class="text-sm font-semibold" x-text="t('dayByDayNewestFirst')"></h3>
+                  <div class="mt-1 max-h-40 overflow-y-auto">
+                    <table class="table table-pin-rows table-sm">
+                      <thead>
+                        <tr><th scope="col" x-text="t('date')"></th><th scope="col" x-text="t('minutes')"></th></tr>
+                      </thead>
+                      <tbody>
+                        <template x-for="d in stDaysNewestFirst" :key="d.date">
+                          <tr>
+                            <td class="whitespace-nowrap p-0">
+                              <button type="button" class="btn btn-ghost btn-xs w-full justify-start font-normal"
+                                      @click="actOpenDay(d.date)" x-text="actDayName(d.date)"></button>
+                            </td>
+                            <td :class="d.minutes_used == null ? 'opacity-50' : ''" x-text="actDayFigure(d)"></td>
+                          </tr>
+                        </template>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </template>
+
+              <p class="mt-3 text-xs opacity-60" x-text="t('actHowToRead')"></p>
+              <!-- How far back this install can see at all. Rotation deletes the oldest days with no
+                   notice, so this is the only way a parent learns the horizon (O67). -->
+              <p class="mt-1 text-xs opacity-60" x-show="stHistoryLabel()" x-cloak>
+                <span x-text="t('historyFrom')"></span>
+                <span class="font-semibold" x-text="stHistoryLabel()"></span>
+              </p>
             </div>
           </section>
 
@@ -1376,379 +1620,6 @@
               </div>
             </div>
           </details>
-
-          <!-- Screen-time report -->
-          <section class="card bg-base-100 shadow md:col-span-2">
-            <div class="card-body">
-              <div class="flex items-center justify-between">
-                <h2 class="card-title text-base" x-text="t('screenTime')"></h2>
-                <div class="flex items-center gap-1">
-                  <!-- A plain link, not a fetch: the response carries
-                       `Content-Disposition: attachment`, so the browser saves it and the session
-                       cookie rides along on a same-origin navigation. No blob handling, no
-                       JavaScript that can fail silently.
-                       Here rather than in a settings drawer because this is the data being
-                       exported — a parent who wants to keep this chart is looking at it. -->
-                  <a class="btn btn-ghost btn-sm" href="/api/export" download
-                     title="Download every day this install still holds, as a JSON file" x-text="t('download')"></a>
-                  <button class="btn btn-ghost btn-sm" @click="loadScreentime()" :disabled="loadingScreentime">
-                    <span x-show="loadingScreentime" class="loading loading-spinner loading-xs"></span>
-                    <span x-text="t('refresh')"></span>
-                  </button>
-                </div>
-              </div>
-
-              <template x-if="stEnforcementStale()">
-                <div role="status" class="alert alert-warning mt-2 py-2 text-sm">
-                  <span x-text="t('enforcementMayNotHaveBeen')"></span>
-                </div>
-              </template>
-
-              <!-- The window the report covers. `?days=N` was implemented, documented and clamped
-                   server-side from the start; nothing ever sent it. -->
-              <div class="mt-2 flex flex-wrap items-center gap-2" role="group"
-                   aria-label="How many days the report covers">
-                <template x-for="n in [7, 30, 90]" :key="n">
-                  <button class="btn btn-xs"
-                          :class="stDays === n ? 'btn-active' : 'btn-ghost'"
-                          :aria-pressed="stDays === n"
-                          @click="setStDays(n)"
-                          x-text="n + ' days'"></button>
-                </template>
-              </div>
-
-              <div class="mt-2 flex flex-wrap gap-4 text-sm">
-                <div><span class="opacity-70" x-text="t('total')"></span>
-                  <span class="ml-1 font-semibold" x-text="stTotalLabel()"></span></div>
-                <div><span class="opacity-70" x-text="t('dailyAverage')"></span>
-                  <span class="ml-1 font-semibold"
-                        x-text="stAvgLabel()"></span></div>
-                <div><span class="opacity-70" x-text="t('measuredDays')"></span>
-                  <span class="ml-1 font-semibold"
-                        x-text="stMeasuredLabel()"></span></div>
-                <!-- The retention horizon, beside the stat that already admits an incomplete
-                     window. Rotation keeps two 2 MiB generations and clobbers the older, so the
-                     oldest days are deleted with no prune, no setting and no notice; this is the
-                     cheapest of the three options O67 weighed and the only one that changes
-                     nothing about what is stored. `x-show` on the value, not the row, so an
-                     install with nothing retained shows no dangling label. -->
-                <div x-show="stHistoryLabel()" x-cloak>
-                  <span class="opacity-70" x-text="t('historyFrom')"></span>
-                  <span class="ml-1 font-semibold" x-text="stHistoryLabel()"></span></div>
-                <div class="opacity-70" x-text="stChangeLabel()"></div>
-              </div>
-
-              <!-- The bars are HTML, not SVG, and must stay that way.
-                   Alpine's x-for only works on a <template>, and a <template> written inside
-                   <svg> is parsed into the SVG namespace, where it is not an HTMLTemplateElement
-                   and has no `.content`. Alpine reads `template.content.children`, throws
-                   "Cannot read properties of undefined", and renders *no bars at all* — which is
-                   what 0.2.3 shipped: thirty days of data drawing an empty chart, with only
-                   console errors to say so. Nothing in the Rust suite can see a namespace bug, so
-                   `web::tests::no_alpine_template_inside_svg` guards the shape instead.
-                   Per-bar hover text is a plain `title` attribute here, which is also more
-                   reliable than SVG's <title> element. -->
-              <template x-if="stPinned !== null">
-                <div class="mt-2 flex items-center gap-2 text-sm">
-                  <span>Showing <span class="font-semibold" x-text="stPinned"></span></span>
-                  <button class="btn btn-ghost btn-xs" @click="stPinned = null" x-text="t('showLatestInstead')"></button>
-                </div>
-              </template>
-
-              <!-- A group of controls, not a picture. Each column is a button: choosing one pins
-                   that day's breakdown below, which is the question the chart invites and could not
-                   previously answer. `role="img"` would have hidden the buttons from assistive
-                   technology entirely. -->
-              <div class="mt-3 flex h-28 w-full items-end gap-px" role="group"
-                   aria-label="Daily screen-time minutes; choose a day to see its apps. Hatched columns were not measured">
-                <template x-for="d in screentime.days" :key="d.date">
-                  <button type="button"
-                          class="min-w-0 flex-1 rounded-sm"
-                          :title="stBarTitle(d)" :aria-label="stBarLabel(d)"
-                          :aria-pressed="stPinned === d.date"
-                          :class="stBarClass(d) + (stPinned === d.date ? ' ring-2 ring-offset-1' : '')"
-                          :style="stBarStyle(d)"
-                          @click="toggleStDay(d.date)"></button>
-                </template>
-              </div>
-
-              <!-- Swatches are painted by `stBarClass`, the same method the bars use, so the key
-                   cannot disagree with the chart. Wider and taller than a plain colour chip needs
-                   to be because two of the three states are now textures, and `.st-nodata`'s
-                   stripes repeat every 5px — a 12px swatch would show barely two of them. -->
-              <div class="mt-1 flex flex-wrap items-center gap-3 text-xs opacity-70">
-                <template x-for="k in stBarKey" :key="k.label">
-                  <span><span class="inline-block h-3 w-5 rounded-sm align-middle"
-                              :class="stBarClass(k)"></span> <span x-text="k.label"></span></span>
-                </template>
-              </div>
-
-              <!-- Text alternative for the chart above: the SVG <title> elements sit on
-                   non-focusable <rect>s and aren't reliably reachable by assistive tech, so this
-                   list carries the same per-day data in a form that's readable and scrollable.
-                   Deliberately newest first — the opposite of the chart's oldest-first left-to-
-                   right order — because a scrolling list reads better with "now" at the top; this
-                   is not a mismatched bug. -->
-              <p class="mt-3 text-sm" x-text="t('dayByDayNewestFirst')"></p>
-              <div class="mt-1 max-h-40 overflow-y-auto">
-                <table class="table table-pin-rows table-sm">
-                  <thead>
-                    <tr><th scope="col" x-text="t('date')"></th><th scope="col" x-text="t('minutes')"></th></tr>
-                  </thead>
-                  <tbody>
-                    <!-- The date is a button, and it drives `toggleStDay` — the same handler the
-                         chart column above uses, so the two cannot drift apart.
-                         This is the WCAG 2.2 SC 2.5.8 story for the chart. A column is 9px wide;
-                         at a 90-day window there are ninety of them touching each other, so they
-                         fail the 24px target minimum and the spacing exception alike, and there
-                         were thirty such targets on screen when this was measured. The success
-                         criterion is met by its "Equivalent" exception instead — the same function
-                         reachable from a control on the same page that does meet the size — and
-                         this row is that control. Widening the columns was the other option and is
-                         worse: it would trade away how many days fit on a phone to fix a problem
-                         this row already solves, and a full-width row is the easier thing to hit
-                         with a thumb anyway. -->
-                    <template x-for="d in stDaysNewestFirst" :key="d.date">
-                      <tr :class="stPinned === d.date ? 'bg-base-200' : ''">
-                        <td class="whitespace-nowrap p-0">
-                          <button type="button"
-                                  class="btn btn-ghost btn-xs w-full justify-start font-normal"
-                                  :aria-pressed="stPinned === d.date"
-                                  @click="toggleStDay(d.date)" x-text="d.date"></button>
-                        </td>
-                        <td :class="d.minutes_used == null ? 'opacity-50' : (d.over_budget ? 'text-error' : '')"
-                            x-text="stDayLabel(d)"></td>
-                      </tr>
-                    </template>
-                  </tbody>
-                </table>
-              </div>
-
-              <!-- When the machine was in use today, on a 24-hour axis.
-                   Every other figure on this card answers *how much*; this is the only one that
-                   answers *when*, which is the question a parent arrives with at two in the
-                   morning. Built entirely from session events `loadUsage()` already fetched.
-
-                   A gold marker is a session whose end is unknowable because the service stopped
-                   between two starts — drawn with no width on purpose. Giving it a duration would
-                   shade a bar from an afternoon crash through to bedtime and call it use. -->
-              <template x-if="todayTimeline.length">
-                <div class="mt-3">
-                  <div class="mb-1 flex items-baseline justify-between">
-                    <span class="text-sm font-semibold" x-text="t('whenThePcWasIn')"></span>
-                    <span class="text-xs opacity-60" x-text="t('localTime')"></span>
-                  </div>
-                  <div class="relative h-6 w-full overflow-hidden rounded bg-base-300"
-                       role="img" aria-label="Times the PC was in use today">
-                    <template x-for="(s, i) in todayTimeline" :key="i">
-                      <div class="absolute inset-y-0 rounded-sm"
-                           :class="spanClass(s)" :style="spanStyle(s)"
-                           :title="spanLabel(s)"></div>
-                    </template>
-                  </div>
-                  <div class="relative mt-1 h-4 w-full">
-                    <template x-for="t in dayTicks" :key="t.h">
-                      <span class="absolute text-[10px] opacity-50"
-                            :style="tickStyle(t)" x-text="t.label"></span>
-                    </template>
-                  </div>
-                  <!-- The key. Only for states this day actually has: a legend naming things that
-                       are not on screen is its own kind of noise. -->
-                  <div class="mt-1 flex flex-wrap gap-x-3 gap-y-1">
-                    <template x-for="k in timelineKey" :key="k.kind">
-                      <span class="flex items-center gap-1 text-[10px] opacity-70">
-                        <span class="inline-block h-2 w-2 rounded-sm" :class="spanClass(k)"></span>
-                        <span x-text="k.label"></span>
-                      </span>
-                    </template>
-                  </div>
-
-                  <!-- Spelt out for a screen reader, which cannot read absolute positioning. -->
-                  <ul class="sr-only">
-                    <template x-for="(s, i) in todayTimeline" :key="i">
-                      <li x-text="spanLabel(s)"></li>
-                    </template>
-                  </ul>
-                </div>
-              </template>
-
-              <!-- Something turned up that never had before.
-                   Placed above the totals because it is the one thing here a parent may need to
-                   act on: a total tells you how much, this tells you what changed. Detection is by
-                   *use*, not installation — an app installed and never opened is not a fact about
-                   a child's day, and this product watches no registry by design.
-                   `x-if` (not x-show) so `firstSeen.apps` is never evaluated while it is null. -->
-              <template x-if="showFirstSeen">
-                <div class="mt-3 rounded-lg border border-warning/40 bg-warning/10 p-3">
-                  <div class="flex items-baseline gap-2">
-                    <span class="text-sm font-semibold" x-text="firstSeenHeading()"></span>
-                    <span class="text-xs opacity-70" x-text="firstSeenNote()"></span>
-                  </div>
-                  <ul class="mt-1 space-y-0.5">
-                    <template x-for="a in firstSeen.apps" :key="a.name">
-                      <li class="flex justify-between text-sm">
-                        <span x-text="appLabel(a.name)"></span>
-                        <span class="opacity-70"><span x-text="a.minutes"></span> <span x-text="t('min')"></span></span>
-                      </li>
-                    </template>
-                  </ul>
-                </div>
-              </template>
-
-              <!-- The quiet day, in words. Plain text and not the panel above: most days introduce
-                   nothing, and a warning that appears every day stops being read. What it must not
-                   be is the same blank space as "could not tell" — that distinction is carried all
-                   the way from `screentime.rs` and used to be dropped here, at the last hop. -->
-              <template x-if="showFirstSeenQuiet">
-                <p class="mt-3 text-sm opacity-70" x-text="firstSeenQuietNote()"></p>
-              </template>
-
-              <!-- The check gave up. Its own shape, because "stopped working" is not "nothing
-                   happened" — and reaching it takes thousands of distinct program names, which is
-                   deliberate renaming rather than ordinary use. It stays an alert: unlike the quiet
-                   day this is rare, and it means a feature the parent believes is on is off. -->
-              <template x-if="showFirstSeenStopped">
-                <div role="status" class="alert alert-warning mt-3 py-2 text-sm">
-                  <span x-text="firstSeenStoppedNote()"></span>
-                </div>
-              </template>
-
-              <!-- Categories first, because "Games: 14 h" is a sentence and twenty executable
-                   names is a puzzle. Only rendered once there is category history to show: a
-                   parent who has defined no groups sees nothing here rather than an empty heading,
-                   and days recorded before groups were written to history contribute none. -->
-              <template x-if="screentime.group_totals && screentime.group_totals.length">
-                <div class="mt-3">
-                  <span class="text-sm" x-text="stTotalsHeading('By category')"></span>
-                  <div class="mt-1 flex flex-col gap-1">
-                    <template x-for="t in screentime.group_totals" :key="t.name">
-                      <div class="flex items-center gap-2 text-sm">
-                        <span class="w-48 truncate" x-text="t.name"></span>
-                        <span class="opacity-70" x-text="fmtDuration(t.minutes)"></span>
-                      </div>
-                    </template>
-                  </div>
-                </div>
-              </template>
-
-              <!-- Totals across the whole window. Until now every breakdown on this card showed
-                   exactly one day, so the report could answer "what did he use last Tuesday" and
-                   not "how much Roblox this month" — which is the question a parent arrives with.
-                   Summed over measured days only, so a gap contributes nothing rather than a zero. -->
-              <template x-if="screentime.app_totals && screentime.app_totals.length">
-                <div class="mt-3">
-                  <span class="text-sm" x-text="stTotalsHeading('Most-used apps')"></span>
-                  <div class="mt-1 flex flex-col gap-1">
-                    <template x-for="t in screentime.app_totals" :key="t.name">
-                      <div class="flex items-center gap-2 text-sm">
-                        <span class="w-48 truncate" :title="t.name" x-text="appLabel(t.name)"></span>
-                        <span class="opacity-70" x-text="fmtDuration(t.minutes)"></span>
-                      </div>
-                    </template>
-                  </div>
-                </div>
-              </template>
-
-              <template x-if="screentime.focus_totals && screentime.focus_totals.length">
-                <div class="mt-3">
-                  <span class="text-sm" x-text="stTotalsHeading('Most time in front')"></span>
-                  <div class="mt-1 flex flex-col gap-1">
-                    <template x-for="t in screentime.focus_totals" :key="t.name">
-                      <div class="flex items-center gap-2 text-sm">
-                        <span class="w-48 truncate" :title="t.name" x-text="appLabel(t.name)"></span>
-                        <span class="opacity-70" x-text="fmtDuration(t.minutes)"></span>
-                      </div>
-                    </template>
-                  </div>
-                </div>
-              </template>
-
-              <template x-if="screentime.page_totals && screentime.page_totals.length">
-                <div class="mt-3">
-                  <span class="text-sm" x-text="stTotalsHeading('Most browser time')"></span>
-                  <div class="mt-1 flex flex-col gap-1">
-                    <template x-for="t in screentime.page_totals" :key="t.name">
-                      <div class="flex items-center gap-2 text-sm">
-                        <span class="w-48 truncate" x-text="t.name"></span>
-                        <span class="opacity-70" x-text="fmtDuration(t.minutes)"></span>
-                      </div>
-                    </template>
-                  </div>
-                </div>
-              </template>
-
-              <template x-if="stDayFor('apps')">
-                <div class="mt-3">
-                  <span class="text-sm" x-text="stHeading('apps')"></span>
-                  <div class="mt-1 flex flex-col gap-1">
-                    <template x-for="a in stRows('apps')" :key="a.name">
-                      <div class="flex items-center gap-2 text-sm">
-                        <span class="w-48 truncate" :title="a.name" x-text="appLabel(a.name)"></span>
-                        <span class="opacity-70"><span x-text="a.minutes"></span> <span x-text="t('min')"></span></span>
-                      </div>
-                    </template>
-                  </div>
-                  <template x-if="!stDayHas('apps')">
-                    <p class="mt-1 text-sm opacity-60" x-text="t('nothingRecordedForThisDay')"></p>
-                  </template>
-                </div>
-              </template>
-
-              <template x-if="stDayFor('focused')">
-                <div class="mt-3">
-                  <span class="text-sm" x-text="stHeading('focused')"></span>
-                  <div class="mt-1 flex flex-col gap-1">
-                    <template x-for="a in stRows('focused')" :key="a.name">
-                      <div class="flex items-center gap-2 text-sm">
-                        <span class="w-48 truncate" :title="a.name" x-text="appLabel(a.name)"></span>
-                        <span class="opacity-70"><span x-text="a.minutes"></span> min focused</span>
-                      </div>
-                    </template>
-                  </div>
-                  <template x-if="!stDayHas('focused')">
-                    <p class="mt-1 text-sm opacity-60" x-text="t('nothingRecordedForThisDay')"></p>
-                  </template>
-                </div>
-              </template>
-
-              <template x-if="stDayFor('pages')">
-                <div class="mt-3">
-                  <span class="text-sm" x-text="stHeading('pages')"></span>
-                  <div class="mt-1 flex flex-col gap-1">
-                    <template x-for="p in stRows('pages')" :key="p.name">
-                      <div class="flex items-center gap-2 text-sm">
-                        <span class="w-48 truncate" x-text="p.name"></span>
-                        <!-- Same label as today's card. The two lists show the same kind of data,
-                             and labelling one but not the other would make a portal look like it
-                             stopped being one the moment the parent looked at a past day. -->
-                        <template x-if="gamePortal(p.name)">
-                          <span class="badge badge-sm badge-warning" x-text="gamePortal(p.name)"></span>
-                        </template>
-                        <span class="opacity-70"><span x-text="p.minutes"></span> <span x-text="t('min')"></span></span>
-                      </div>
-                    </template>
-                  </div>
-                  <template x-if="!stDayHas('pages')">
-                    <p class="mt-1 text-sm opacity-60" x-text="t('nothingRecordedForThisDay')"></p>
-                  </template>
-                </div>
-              </template>
-
-              <p class="mt-3 text-xs opacity-60">
-                Two different measurements. <strong x-text="t('minutes')"></strong> counts time this PC was
-                unlocked with an app running, so a minimised app still counts;
-                <strong x-text="t('focused')"></strong> counts only while the app was the window in front, and
-                stops while nobody is touching the keyboard. Per-app limits are enforced against
-                the first, not the second — a game left running in the background still uses up
-                its limit. Neither figure is per-account: any account signed in at this machine
-                adds to the same total. The per-app <em x-text="t('minutes2')"></em> list only names apps that
-                already have a limit set; the focused list names every app. A day with no focused
-                figures is one nothing was watching, which is not the same as a day nothing was
-                looked at. <strong x-text="t('inTheBrowser')"></strong> lists page titles as the browser showed
-                them — what a tab was called, never its address, and never a browsing history.
-              </p>
-            </div>
-          </section>
 
           <!-- Usage history -->
           <details class="card bg-base-100 shadow md:col-span-2">

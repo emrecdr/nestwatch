@@ -113,6 +113,6 @@ test("every surface the pages paint meets WCAG AA in both themes", () => {
     [],
     `WCAG AA asks 4.5:1 for normal text. These pairs are painted by the shipped markup and do ` +
       `not reach it:\n  ${failures.join("\n  ")}\n\nEither stop using that surface, or override ` +
-      `the token in web/src/app.css — and if you override it, say why there, the way .st-over does.`,
+      `the token in web/src/app.css — and if you override it, say why there, the way the .act-c* colours do.`,
   );
 });

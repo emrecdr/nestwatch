@@ -12,7 +12,7 @@ Run through it once on his PC after installing.
 
 ## Short on time? Do these nine first
 
-The full list is 261 items, which is why it keeps not happening. These nine are the ones whose
+The full list is 266 items, which is why it keeps not happening. These nine are the ones whose
 answers change what you'd do next — about fifteen minutes, and worth more than the rest combined.
 Each links to its full entry below.
 
@@ -289,13 +289,13 @@ is exactly why the old backend survived thirteen review passes.
       completing without an ACL or firewall warning covers the other three. If any of those
       started failing with "program not found" after upgrading, that is this change and it should
       be reported — not worked around.
-- [ ] **The screen-time chart draws bars at all.** Check this before anything subtler about it:
-      the Screen time card must show a row of columns, not an empty space above the legend. Through
-      0.2.3 it drew **nothing** — thirty days of data and a blank chart — while the total, the
-      average and the day-by-day table below it were all correct, so the card looked merely sparse.
-      If it is blank here, that regression is back.
+- [ ] **The Activity chart draws bars at all.** Check this before anything subtler about it:
+      the Activity card's **Week** tab must show a row of columns, not an empty space above the key.
+      Through 0.2.3 the old chart drew **nothing** — thirty days of data and a blank chart — while
+      the total, the average and the day-by-day table below it were all correct, so the card looked
+      merely sparse. If it is blank here, that regression is back.
 - [ ] **Screen-time report.** After the PC has been through at least one midnight with the
-      service running, the Screen time card shows a bar for that day and "Measured days" counts it.
+      service running, the Activity card's **Week** tab shows a bar for that day.
       Days the PC was off must appear **hatched** ("not measured"), never as a zero bar — that
       distinction is the difference between "he didn't use it" and "we weren't watching". A day he
       was signed in but used nothing is a third case: a thin bar you can still hover, not a hatch.
@@ -387,24 +387,25 @@ These reached the screen this release. All were driven in a real browser against
 so the shapes are known to work — what has not been checked is any of it against **real data from
 this PC**, which is the half that matters and the half only you can do.
 
-- [ ] **"In front today" lists real apps, on the same afternoon.** Until this release those minutes
-      were measured every thirty seconds and only reached you the next morning. Use the PC for a
-      while as him, then open the dashboard: the apps he actually had in front should be listed with
-      minutes, under **Today's screen time**.
+- [ ] **Today's apps are listed on the same afternoon.** Those minutes are measured every thirty
+      seconds and once reached you only the next morning. Use the PC for a while as him, then open
+      the dashboard: on the Activity card's **Day** tab, today, the apps he actually had in front
+      should be listed with minutes.
 - [ ] **The "no focus figures" note appears when the helper is not running.** Kill `helper --watch`
-      as him, use the PC for five minutes, then look. The card must say the figures are missing and
-      point at `nestwatch doctor` — not simply show an empty list, which reads as "he did nothing".
-      The five minutes matter: below that the card deliberately stays quiet rather than accuse a
-      helper that may be fine.
-- [ ] **The report answers "how much Roblox this month".** Screen time card → the most-used lists
-      cover the whole window, not one day. Switch **7 / 30 / 90** and confirm the totals and the
-      headings both change.
-- [ ] **Clicking a bar shows that day.** Pick a day on the chart; all three breakdowns below should
-      follow it and the heading should name that date. Pick a hatched (unmeasured) day: the panels
-      must say *nothing recorded for this day* rather than disappearing.
-- [ ] **Categories appear — if you have set up app groups.** With groups configured, tomorrow's
-      report should carry a **By category** list. It cannot show history from before this release;
-      days recorded earlier have no category data and correctly show none.
+      as him, use the PC for five minutes, then look at Activity's **Day** tab for today. It must
+      say the figures are missing and name the helper — not simply show an empty list, which reads
+      as "he did nothing". The five minutes matter: below that the card deliberately stays quiet
+      rather than accuse a helper that may be fine.
+- [ ] **The report answers "how much Roblox this month".** Activity → **Month**: the app list
+      covers the whole month, not one day. Press **‹** and confirm the title, the totals and the
+      list all move to the month before.
+- [ ] **Choosing a bar shows that day.** Pick a day on the Week chart: the **Day** tab opens on
+      that date, with its apps and hours. Pick a hatched (unmeasured) day: it must say nothing was
+      recorded on this day rather than showing an empty chart.
+- [ ] **A limited group's minutes reach the download — if you have set up app groups.** The
+      Activity card no longer lists categories, but each day's history still records every group
+      with a limit. Press **Download** the day after a group was used and confirm that day's row
+      carries a `groups` entry for it.
 - [ ] **The tab title counts waiting requests.** Have him ask for extra time and leave the dashboard
       open in a background tab. The tab should read **(1) Nestwatch**. With the dashboard in a
       background tab, the title is the only signal this product gives: there is no push
@@ -809,11 +810,11 @@ download page and the behaviour below has never executed on the platform it was 
 **The heading spans a range because nothing has left this section.** The rule below says to move
 verified items out at each release, and no item has ever been verified — no commit in this
 repository's history has ever recorded a ticked box in this file, in any section. So H has
-accumulated rather than turned over: 83 items across §H1–§H14, where it held 76 at §H13's writing,
-66 at `v0.12.1`, 61 at `v0.11.0`, 59 at `v0.10.0`, 53 before that release's work began, 45 at
-`v0.9.0`, 38 at `v0.8.0` and 32 at `v0.7.0`. The one thing that improved at `v0.8.0` is that its
-headline feature arrived *with* its checklist item (§H8) instead of being added to the list later or
-not at all, which is the failure 0.6.0 and 0.7.0 made until §H13 caught up with them.
+accumulated rather than turned over: 88 items across §H1–§H15, where it held 83 at §H14's writing,
+76 at §H13's, 66 at `v0.12.1`, 61 at `v0.11.0`, 59 at `v0.10.0`, 53 before that release's work
+began, 45 at `v0.9.0`, 38 at `v0.8.0` and 32 at `v0.7.0`. The one thing that improved at `v0.8.0` is
+that its headline feature arrived *with* its checklist item (§H8) instead of being added to the list
+later or not at all, which is the failure 0.6.0 and 0.7.0 made until §H13 caught up with them.
 
 **Five of the 66 are newer than `v0.11.1` and ship in `v0.12.0`**: §H12's, written in the commit
 that added what they cover — names with a `*` in the blocklist and the per-app limits, and a limit
@@ -1280,6 +1281,34 @@ PC.
       by 30. **Expect** a warning that screen time ends in so many minutes at the daily limit, and
       the PC to act at the daily limit although the app has time left. That proves the two limits
       stay separate and you are told so.
+
+### H15. What he does on the PC, by day, week and month (new in the next release)
+
+The Activity card replaces the Screen time card: **Day**, **Week** and **Month** tabs, every app he
+used listed by on-screen time whether it has a limit or not, and a bar per hour for a day. The PC
+now also counts each day's minutes hour by hour. Driven in a browser against a seeded instance and
+tested over HTTP (`tests/screentime_period.rs`); none of it has run on the PC.
+
+- [ ] **Today's hours appear after the update.** Update, and on the first full day after it let him
+      use the PC for an hour, then open Activity → **Day**. **Expect** a bar in the hours he was on
+      and none in the hours he was not, adding up to about what *Today's screen time* says. Days
+      from before the update, and the update day itself if he used the PC before installing it,
+      say they have no hours. That proves the enforcer on the PC counts the hour of every minute it
+      counts.
+- [ ] **An app without a limit is listed.** Have him use an app nothing limits — Notepad, a game you
+      never added — for ten minutes. **Expect** it in Activity's app list for today with about ten
+      minutes. That proves the list is every app the helper saw, not the limited ones.
+- [ ] **A day the PC was off is hatched.** Leave the PC off for a whole day, then open **Week**.
+      **Expect** that day's column hatched, and its label and the day list to say *not measured*,
+      never 0 min. That proves a dead enforcer still cannot look like a quiet day.
+- [ ] **Stepping back a week and a month works.** On **Week**, press **‹** twice and **Today**; on
+      **Month**, press **‹** once. **Expect** the title, the bars and the app list to move each
+      time, **›** to be unavailable on the current period, and every figure to match the download
+      for those days. That proves the PC answers for any period it still holds.
+- [ ] **A limited app's +15 still works on the Today card.** With a limited app's row on the Today
+      card, press **+15**. **Expect** what §H14 expects, and Activity to list the app with its time
+      in front and, when chosen, the time that counted toward its limit. That proves moving the
+      lists off the Today card left its limit rows working.
 
 ## Troubleshooting
 

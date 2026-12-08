@@ -1383,12 +1383,12 @@ mod tests {
     /// hand records the day it was written; this one reads the code.
     ///
     /// Note the two kinds are protected differently, and only one of them by this test.
-    /// `.st-nodata` / `.st-over` are plain CSS in `web/src/app.css`, emitted unconditionally. The
-    /// rest are Tailwind utilities, emitted **only** because the literal string appears in
-    /// `web/.scan/app.js` for `@source` to find. So a name built as `"st-" + kind` rather than
-    /// written as a literal keeps its rule; a utility built the same way loses one silently. This
-    /// test catches a rule going missing. Nothing catches it being reachable only by luck, which is
-    /// what the plain-CSS choice for the two `.st-*` names is for.
+    /// `.st-nodata` and the `.act-*` rules are plain CSS in `web/src/app.css`, emitted
+    /// unconditionally. The rest are Tailwind utilities, emitted **only** because the literal
+    /// string appears in `web/.scan/app.js` for `@source` to find. So a name built by
+    /// concatenation would keep a plain-CSS rule but lose a utility's silently, and this scan
+    /// would not see it either: it reads literals. Write every name a builder returns as a whole
+    /// literal on its `return` line, as `actColourClass` does with its four colours.
     #[test]
     fn every_class_a_runtime_builder_returns_survives_into_the_shipped_stylesheet() {
         let css = unescape_css(&app_css());
@@ -1396,10 +1396,11 @@ mod tests {
 
         // A floor, not a count: the failure this guards against is the scan silently finding
         // nothing — a renamed convention, a reformat — at which point the loop below passes
-        // vacuously and this guard reports coverage it no longer has.
+        // vacuously and this guard reports coverage it no longer has. Sixteen since the Activity
+        // card's colours and marks were named by `*Class` methods, so every name it paints is here.
         assert!(
-            built.len() >= 12,
-            "only {} runtime-built classes found in assets/app.js, expected at least a dozen.              The scan has stopped finding `*Class` methods — check the convention it relies on              (a method named `…Class` at four-space indent, returning string literals) before              lowering this floor.",
+            built.len() >= 16,
+            "only {} runtime-built classes found in assets/app.js, expected at least sixteen.              The scan has stopped finding `*Class` methods — check the convention it relies on              (a method named `…Class` at four-space indent, returning string literals) before              lowering this floor.",
             built.len()
         );
 
@@ -1434,7 +1435,7 @@ mod tests {
 
             if !inside {
                 // `    someNameClass(` — a method at object-literal indent whose name says what it
-                // returns. `stBarKey` and friends are getters over these, not builders themselves.
+                // returns. `actLegend` and friends are getters over these, not builders themselves.
                 if indent == 4
                     && let Some(open) = body.find('(')
                     && body[..open].ends_with("Class")
@@ -1453,7 +1454,7 @@ mod tests {
             }
 
             // Every double-quoted literal on a `return` line, split into individual class names —
-            // one `return` can carry several (`"bg-error st-over"`) and a ternary carries two.
+            // one `return` can carry several (`"btn btn-sm"`) and a ternary carries two.
             if let Some(r) = body.find("return ") {
                 let mut rest = &body[r + "return ".len()..];
                 while let Some(a) = rest.find('"') {
@@ -1472,13 +1473,13 @@ mod tests {
         out
     }
 
-    /// Every list of page titles must carry the game-portal label, not just the one on the Today
-    /// card.
+    /// Every list of page titles must carry the game-portal label.
     ///
-    /// The same data is rendered twice — today's card and the per-day rows of the screen-time
+    /// The same data was rendered twice — today's card and the per-day rows of the screen-time
     /// report — and the label was added to only the first. A portal would then appear to stop being
     /// one the moment a parent looked at a past day, which is worse than never labelling it: an
-    /// inconsistent signal teaches the reader to distrust the signal.
+    /// inconsistent signal teaches the reader to distrust the signal. The Activity card's list is
+    /// the one place page titles are shown now, and the next list added is held to the same rule.
     ///
     /// Counted rather than merely present, because "at least one badge exists" is satisfied by the
     /// state this test was written to catch. A JS test cannot see it either — `gamePortal` would
@@ -1491,8 +1492,8 @@ mod tests {
         // test pass with a badge deleted from the report list, which is the exact state it exists
         // to catch. Verified by putting that comment in and watching it fail.
         let html = strip_html_comments(index_html());
-        let lists =
-            html.matches("in today.pages").count() + html.matches("in stRows('pages')").count();
+        let lists = html.matches("in today.pages").count()
+            + html.matches("in screentime.page_totals").count();
         let labelled = html.matches("x-if=\"gamePortal(").count();
         assert!(lists > 0, "the markup must render page titles somewhere");
         assert_eq!(
@@ -1503,56 +1504,54 @@ mod tests {
         );
     }
 
-    /// The chart's key must be rendered from `stBarKey`, not written out in the markup.
+    /// The chart's key must be rendered from `actLegend`, not written out in the markup.
     ///
-    /// It *was* written out in the markup, and that is exactly how it broke: the three swatch
-    /// classes were spelled out as literals in `index.html`, so adding the `.st-over` texture
-    /// restyled the bars and left the key behind. Two of the three swatches then disagreed with the
-    /// chart they explained — and disagreed in the one channel the texture exists for, since a
-    /// reader who cannot separate `bg-primary` from `bg-error` (measured at 1.22 contrast) was
-    /// handed a key encoded in precisely the pair they cannot read.
+    /// It *was* written out in the markup once, and that is exactly how it broke: the old chart's
+    /// three swatch classes were spelled out as literals in `index.html`, so adding a texture to
+    /// over-budget bars restyled the bars and left the key behind. Two of the three swatches then
+    /// disagreed with the chart they explained — in the one channel the texture existed for.
     ///
-    /// `web/test/app.test.js` pins `stBarKey`'s entries against `stBarClass`, but a JS test cannot
-    /// notice the *markup* reverting to literals — the getter would keep agreeing with itself while
-    /// nothing rendered it. That is what this scan is for.
+    /// `web/test/app.test.js` pins `actLegend`'s classes against the bars' own, over a week holding
+    /// every state, but a JS test cannot notice the *markup* going back to literals — the getter
+    /// would keep agreeing with itself while nothing rendered it. That is what this scan is for.
     ///
-    /// The labels are the tell: they live in `app.js` beside the classes they are paired with, so
-    /// finding one in the markup means the key was re-inlined. "not measured" is deliberately not
-    /// checked — it legitimately appears in the chart's own `aria-label`, which is a different
-    /// sentence for a different reader.
+    /// The tell is a key label's table key in the markup: the labels are chosen in `app.js` beside
+    /// the classes they pair with, so `t('actOther')` written into `index.html` means a swatch is
+    /// being hand-painted again.
     #[test]
     fn the_chart_key_is_rendered_from_the_bar_classes_not_written_into_the_markup() {
         let html = strip_html_comments(index_html());
         // The bindings that actually hold the property. Asserting these is the positive half:
-        // without them nothing renders the key at all, and `stBarKey` merely appearing somewhere in
-        // the file (in a comment, say) would satisfy a bare name check.
-        for binding in ["x-for=\"k in stBarKey\"", ":class=\"stBarClass(k)\""] {
+        // without them nothing renders the key at all, and `actLegend` merely appearing somewhere
+        // in the file (in a comment, say) would satisfy a bare name check.
+        for binding in [
+            "x-for=\"k in actLegend\"",
+            ":class=\"k.cls\"",
+            // The limit line and the over-the-limit marker take their classes from the methods
+            // `actLegend` reads, so a renamed mark renames its swatch with it.
+            ":class=\"actLimitClass()\"",
+            ":class=\"actOverClass()\"",
+        ] {
             assert!(
                 html.contains(binding),
-                "the screen-time chart's key must be rendered by {binding}, so each swatch is \
-                 painted by the same method as the bars it explains."
+                "the Activity chart's key must be rendered by {binding}, so each swatch is painted \
+                 by the same methods as the bars it explains."
             );
         }
-
-        // And the negative half: a label in the markup means a swatch is being hand-painted again.
-        // "not measured" is deliberately absent from this list — it legitimately appears in the
-        // chart's own `aria-label`. If this ever fires on ordinary dashboard copy that happens to
-        // contain one of these phrases, narrow the list rather than deleting the check.
-        for label in ["within budget", "over budget"] {
+        for key in [
+            "actOther",
+            "actAppsNotRecorded",
+            "actNotMeasured",
+            "actLimitLine",
+            "actOverLimit",
+        ] {
             assert!(
-                !html.contains(label),
-                "index.html spells out the chart-key label {label:?}. The key is built by \
-                 `stBarKey` in assets/app.js so each swatch is painted by `stBarClass` — the same \
-                 method the bars use — and cannot drift from them. A label in the markup means a \
-                 swatch is being hand-painted again, which is how the key came to show a flat \
-                 `bg-error` chip beside striped `st-over` bars."
+                !html.contains(&format!("t('{key}')")),
+                "index.html writes the chart-key label `{key}` itself. The key is built by \
+                 `actLegend` in assets/app.js, so each swatch is painted by `actSegments` or \
+                 `actBarClass` — the methods the bars use — and cannot drift from them."
             );
         }
-        assert!(
-            html.contains("stBarKey"),
-            "nothing in index.html renders `stBarKey`, so the screen-time chart has no key at \
-             all. Three encoded states without one is a puzzle rather than a chart."
-        );
     }
 
     /// The CSS build chain must strip, then compile, then stamp — in that order.

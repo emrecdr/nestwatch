@@ -13,9 +13,10 @@ fn main() {
 
     let css = Path::new("assets/app.css");
     // Everything Tailwind scans for class names, per `@source` in web/src/app.css. The `.js`
-    // entries are here because the dashboard's script left the markup: `stBarClass` names
-    // utilities that appear nowhere else, so app.js is an input to the CSS exactly as the markup
-    // is, and a class added there after the last build renders with no rule behind it.
+    // entries are here because the dashboard's script left the markup: `glanceClass` and
+    // `shotAgeClass` name utilities that appear nowhere else, so app.js is an input to the CSS
+    // exactly as the markup is, and a class added there after the last build renders with no rule
+    // behind it.
     let sources = [
         Path::new("assets/index.html"),
         Path::new("assets/ask.html"),

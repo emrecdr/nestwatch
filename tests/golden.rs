@@ -233,6 +233,8 @@ fn usage_today() {
         // rollover writes.
         unmeasured: false,
         running_secs: Default::default(),
+        // The Activity card reads hours from `/api/screentime`; the Today card's summary has none.
+        hour_secs: Default::default(),
     };
     golden(
         "usage-today",
@@ -268,6 +270,8 @@ fn usage_today() {
         refused: Refused::default(),
         unmeasured: false,
         running_secs: Default::default(),
+        // The Activity card reads hours from `/api/screentime`; the Today card's summary has none.
+        hour_secs: Default::default(),
     };
     golden(
         "usage-today-unmeasured",

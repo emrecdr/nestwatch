@@ -8,6 +8,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::extract::connect_info::MockConnectInfo;
 use axum::http::{Request, StatusCode, header};
+use chrono::Datelike;
 use serde_json::{Value, json};
 use tower::ServiceExt; // for `oneshot`
 
@@ -649,7 +650,7 @@ async fn usage_today_requires_auth_and_returns_summary() {
 }
 
 #[tokio::test]
-async fn screentime_requires_auth_and_defaults_to_thirty_days() {
+async fn screentime_requires_auth_and_defaults_to_this_week() {
     let app = test_app();
 
     // Unauthenticated must not reach it.
@@ -665,29 +666,56 @@ async fn screentime_requires_auth_and_defaults_to_thirty_days() {
     assert_eq!(res.status(), StatusCode::OK);
 
     let body = body_json(res).await;
+    let date = |key: &str| {
+        chrono::NaiveDate::parse_from_str(body[key].as_str().expect(key), "%Y-%m-%d")
+            .expect("a date")
+    };
     assert_eq!(
-        body["days"].as_array().unwrap().len(),
-        30,
-        "default window is 30 days"
+        body["period"], "week",
+        "with no period asked for, this week"
     );
+    assert_eq!(date("from").weekday(), chrono::Weekday::Mon);
+    assert_eq!(date("to") - date("from"), chrono::Duration::days(6));
+    assert_eq!(body["includes_today"], true);
 }
 
 #[tokio::test]
-async fn screentime_days_is_clamped() {
+async fn screentime_answers_for_the_month_holding_a_date() {
     let app = test_app();
     let cookie = login(&app, PASSWORD).await.expect("login");
+    let res = get(
+        &app,
+        "/api/screentime?period=month&date=2026-02-10",
+        Some(&cookie),
+    )
+    .await;
+    assert_eq!(res.status(), StatusCode::OK);
 
-    for (requested, expected) in [("0", 1usize), ("9999", 365usize)] {
-        let uri = format!("/api/screentime?days={requested}");
-        let res = get(&app, &uri, Some(&cookie)).await;
-        assert_eq!(res.status(), StatusCode::OK);
+    let body = body_json(res).await;
+    assert_eq!(body["period"], "month");
+    assert_eq!(body["from"], "2026-02-01");
+    assert_eq!(body["to"], "2026-02-28");
+    assert_eq!(body["includes_today"], false);
+    assert_eq!(body["days"].as_array().expect("days").len(), 28);
+}
 
-        let body = body_json(res).await;
-        assert_eq!(
-            body["days"].as_array().unwrap().len(),
-            expected,
-            "days={requested} must clamp to {expected}"
-        );
+/// A period it cannot read is refused, not answered as some other period. That includes a date
+/// whose period chrono cannot represent: the day before the first date there is.
+#[tokio::test]
+async fn screentime_refuses_what_it_cannot_answer() {
+    let app = test_app();
+    let cookie = login(&app, PASSWORD).await.expect("login");
+    let first_day = format!(
+        "/api/screentime?period=day&date={}",
+        chrono::NaiveDate::MIN.format("%Y-%m-%d")
+    );
+    for uri in [
+        "/api/screentime?period=year",
+        "/api/screentime?date=2026-13-01",
+        first_day.as_str(),
+    ] {
+        let res = get(&app, uri, Some(&cookie)).await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{uri}");
     }
 }
 

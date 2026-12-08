@@ -8,7 +8,7 @@
 //! the second is a well-behaved child, and collapsing them lets one look exactly like the other.
 //!
 //! That rule is not one assertion, it is an invariant across a dozen fields — `measured`,
-//! `minutes_used`, `daily_avg_mins`, `prev_total_mins`, `change_pct`, `first_seen`, and every
+//! `minutes_used`, `daily_avg_mins`, `prev_daily_avg_mins`, `change_pct`, `first_seen`, and every
 //! `*_totals` list. Examples pin the cases somebody thought of. These pin the relationships, over
 //! rows nobody chose: duplicated dates, dates in the future, malformed rows, an empty store, a
 //! window wider than the history, and the arithmetic edges around a zero baseline.
@@ -21,7 +21,7 @@
 //! and an inconsistency between two of them is invisible to a test that checks either alone.
 
 use chrono::{Duration, NaiveDate};
-use nestwatch::screentime::{TOP_OVER_WINDOW, build_report, recent_totals};
+use nestwatch::screentime::{Period, PeriodKind, TOP_OVER_WINDOW, build_report, recent_totals};
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
@@ -76,6 +76,19 @@ fn row() -> impl Strategy<Value = Value> {
         })
 }
 
+/// The `days` completed days ending yesterday, and the `days` before them: the window these
+/// properties were first written against, as a period.
+fn window(days: u32) -> Period {
+    let back = |k: u32| today() - Duration::days(i64::from(k));
+    Period {
+        kind: PeriodKind::Day,
+        from: back(days),
+        to: back(1),
+        prev_from: back(2 * days),
+        prev_to: back(days + 1),
+    }
+}
+
 fn measured_rows(report: &nestwatch::screentime::Report) -> Vec<&nestwatch::screentime::DayRow> {
     report.days.iter().filter(|d| d.measured).collect()
 }
@@ -92,7 +105,7 @@ proptest! {
         rows in prop::collection::vec(row(), 0..40),
         days in 1u32..120,
     ) {
-        let r = build_report(&rows, today(), days);
+        let r = build_report(&rows, None, today(), &window(days));
 
         prop_assert_eq!(
             r.days.len(),
@@ -127,7 +140,7 @@ proptest! {
         rows in prop::collection::vec(row(), 0..40),
         days in 1u32..90,
     ) {
-        let r = build_report(&rows, today(), days);
+        let r = build_report(&rows, None, today(), &window(days));
         let measured = measured_rows(&r);
 
         prop_assert_eq!(
@@ -165,7 +178,7 @@ proptest! {
         rows in prop::collection::vec(row(), 0..40),
         days in 1u32..90,
     ) {
-        let r = build_report(&rows, today(), days);
+        let r = build_report(&rows, None, today(), &window(days));
 
         prop_assert_eq!(
             r.daily_avg_mins.is_some(),
@@ -190,16 +203,16 @@ proptest! {
         rows in prop::collection::vec(row(), 0..40),
         days in 1u32..60,
     ) {
-        let r = build_report(&rows, today(), days);
+        let r = build_report(&rows, None, today(), &window(days));
 
-        if r.prev_total_mins.is_none() {
+        if r.prev_daily_avg_mins.is_none() {
             prop_assert!(
                 r.change_pct.is_none(),
                 "a change against no baseline: {:?}", r.change_pct
             );
         }
         // Zero to non-zero is undefined, not infinite and not 0%.
-        if r.prev_total_mins == Some(0) && r.total_mins > 0 {
+        if r.prev_daily_avg_mins == Some(0) && r.daily_avg_mins.is_some_and(|a| a > 0) {
             prop_assert!(
                 r.change_pct.is_none(),
                 "a percentage against a zero baseline: {:?}", r.change_pct
@@ -217,16 +230,22 @@ proptest! {
         rows in prop::collection::vec(row(), 0..60),
         days in 1u32..90,
     ) {
-        let r = build_report(&rows, today(), days);
+        let r = build_report(&rows, None, today(), &window(days));
         for (name, list) in [
             ("app_totals", &r.app_totals),
             ("focus_totals", &r.focus_totals),
             ("page_totals", &r.page_totals),
             ("group_totals", &r.group_totals),
         ] {
+            // Every app is listed, so its own cap is the one a day's row has.
+            let cap = if name == "focus_totals" {
+                nestwatch::foreground::MAX_APPS
+            } else {
+                TOP_OVER_WINDOW
+            };
             prop_assert!(
-                list.len() <= TOP_OVER_WINDOW,
-                "{name} carries {} rows against a cap of {TOP_OVER_WINDOW}", list.len()
+                list.len() <= cap,
+                "{name} carries {} rows against a cap of {cap}", list.len()
             );
             for pair in list.windows(2) {
                 prop_assert!(
@@ -240,16 +259,16 @@ proptest! {
     /// The retention horizon describes the store, not the window.
     ///
     /// `history_from` answers "how far back can this tool see at all", so it must not move when the
-    /// parent presses 7 / 30 / 90 — the whole point of showing it is that rotation deletes silently,
-    /// and a figure that changed with the button would be describing the button.
+    /// parent steps to another period — the whole point of showing it is that rotation deletes
+    /// silently, and a figure that changed with the period would be describing the period.
     #[test]
     fn the_retention_horizon_does_not_move_with_the_window(
         rows in prop::collection::vec(row(), 0..40),
         a in 1u32..30,
         b in 60u32..120,
     ) {
-        let narrow = build_report(&rows, today(), a);
-        let wide = build_report(&rows, today(), b);
+        let narrow = build_report(&rows, None, today(), &window(a));
+        let wide = build_report(&rows, None, today(), &window(b));
         prop_assert_eq!(
             &narrow.history_from, &wide.history_from,
             "the oldest day held changed when only the window did"
@@ -293,7 +312,7 @@ proptest! {
         rows in prop::collection::vec(row(), 0..40),
         days in 1u32..25,
     ) {
-        let report = build_report(&rows, today(), days);
+        let report = build_report(&rows, None, today(), &window(days));
         let child = recent_totals(&rows, today(), days);
 
         for c in &child {
@@ -306,6 +325,54 @@ proptest! {
                 "{}: the parent's chart says measured={} and the child's week says {:?}",
                 c.date, parent_day.measured, c.minutes
             );
+        }
+    }
+    /// The same agreements hold for a calendar period with today's live row in it.
+    ///
+    /// Every column is a day of the period up to today, in order, and today is the only column
+    /// marked as today. The totals are the sum of the columns, and the average counts finished days
+    /// alone, because a half-over today would drag it down every morning.
+    #[test]
+    fn a_calendar_period_with_today_agrees_with_itself(
+        rows in prop::collection::vec(row(), 0..40),
+        kind in prop_oneof![
+            Just(PeriodKind::Day),
+            Just(PeriodKind::Week),
+            Just(PeriodKind::Month)
+        ],
+        back in 0i64..60,
+        live_mins in prop::option::of(0u64..600),
+    ) {
+        let p = Period::containing(kind, today() - Duration::days(back), today())
+            .expect("a representable period");
+        let live = live_mins
+            .map(|m| json!({ "date": today().to_string(), "minutes_used": m, "apps": {} }));
+        let r = build_report(&rows, live.as_ref(), today(), &p);
+
+        let last = p.to.min(today());
+        prop_assert_eq!(r.days.len() as i64, (last - p.from).num_days() + 1);
+        prop_assert_eq!(r.includes_today, p.from <= today() && today() <= p.to);
+        for (i, d) in r.days.iter().enumerate() {
+            let expected = p.from + Duration::days(i as i64);
+            prop_assert_eq!(&d.date, &expected.to_string(), "columns in order, none missing");
+            prop_assert_eq!(d.today, expected == today());
+        }
+
+        let summed: u64 = r.days.iter().filter_map(|d| d.minutes_used).sum();
+        prop_assert_eq!(r.total_mins, summed, "the total is the sum of the columns");
+
+        let done: Vec<u64> = r
+            .days
+            .iter()
+            .filter(|d| !d.today)
+            .filter_map(|d| d.minutes_used)
+            .collect();
+        let mean = (!done.is_empty()).then(|| done.iter().sum::<u64>() / done.len() as u64);
+        prop_assert_eq!(r.daily_avg_mins, mean, "the average is over finished days only");
+
+        if r.includes_today {
+            let today_col = r.days.last().expect("today's column");
+            prop_assert_eq!(today_col.minutes_used, live_mins, "today is the live row, or unmeasured");
         }
     }
 }

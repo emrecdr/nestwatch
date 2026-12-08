@@ -367,32 +367,76 @@ pub async fn usage(State(state): State<AppState>) -> Result<Json<Vec<Value>>, Ap
     Ok(Json(events))
 }
 
-/// Query for [`screentime`]. `days` is optional so `/api/screentime` alone is valid.
+/// Query for [`screentime`]. Both are optional, so `/api/screentime` alone is this week.
+///
+/// A value it cannot read — a period other than `day`, `week` or `month`, a date that is not a
+/// `YYYY-MM-DD` date — is refused by the `Query` extractor with `400`, never read as the default:
+/// a parent who asked for one thing must not be shown another under its name.
 #[derive(Deserialize)]
 pub struct ScreentimeQuery {
-    days: Option<u32>,
+    period: Option<crate::screentime::PeriodKind>,
+    date: Option<chrono::NaiveDate>,
 }
 
-/// `GET /api/screentime?days=N` → the daily screen-time report: one entry per day for the last
-/// `N` completed days, newest last, plus totals and a comparison against the preceding window.
+/// `GET /api/screentime?period=day|week|month&date=YYYY-MM-DD` → the screen-time report for the
+/// calendar day, Monday-to-Sunday week, or month holding `date`, with the same period just
+/// before it for comparison. `period` defaults to `week` and `date` to today; a date after today
+/// is read as today.
 ///
-/// `days` defaults to 30 — matching what commercial screen-time tools retain, and erring toward
-/// keeping less of a child's data — and is clamped to 1..=365 so one request cannot ask for
-/// unbounded work. Read-only; behind `require_auth`.
+/// Any period still held can be asked for: the work is bounded by what the two logs hold, not by
+/// the request, and a month is 31 rows. When the period holds today, its last row is today so
+/// far, read from the enforcer's tally rather than the logs, which hold only finished days.
+/// Read-only; behind `require_auth`.
 pub async fn screentime(
     State(state): State<AppState>,
     Query(q): Query<ScreentimeQuery>,
 ) -> Result<Json<crate::screentime::Report>, AppError> {
-    let days = q.days.unwrap_or(30).clamp(1, 365);
     let today = crate::config::today();
+    let kind = q.period.unwrap_or(crate::screentime::PeriodKind::Week);
+    let period = crate::screentime::Period::containing(kind, q.date.unwrap_or(today), today)
+        .ok_or_else(|| AppError::BadRequest("no such period".into()))?;
+    // Today's budget as the enforcer records it, so today's row is judged against the limit the
+    // finished rows were. Only needed when the period holds today.
+    let budget = period.holds(today).then(|| {
+        let cfg = crate::state::recover_read(&state.config);
+        let (rules, adjustments) =
+            rules_for_today(&cfg, &state.probe_status, crate::clock::now(), today);
+        rules.effective_budget_mins(today, adjustments)
+    });
     let screentime = state.screentime.clone();
     let usage = state.usage.clone();
     let report = spawn(move || {
         let rows = crate::screentime::history_rows(&screentime, &usage);
-        crate::screentime::build_report(&rows, today, days)
+        let live = budget.and_then(|budget| crate::rules::load_live_row(today, budget));
+        crate::screentime::build_report(&rows, live.as_ref(), today, &period)
     })
     .await?;
     Ok(Json(report))
+}
+
+/// The rules in force now and today's adjustments to them — extra time and a practice gate's
+/// ceiling — from one config guard.
+///
+/// The Today card and the Activity card's today row both read this, so they cannot disagree about
+/// the limit a day is held to. `rules_in_force`, not `rules`: while a scheduled routine is in force
+/// it is that routine's budget the enforcer counts against, so showing the base one here would put
+/// a number on the dashboard that nothing is enforcing. With today's per-app raises applied, as the
+/// enforcer reads them.
+fn rules_for_today(
+    cfg: &Config,
+    probe_status: &crate::probe::StatusMap,
+    at: chrono::DateTime<chrono::FixedOffset>,
+    today: chrono::NaiveDate,
+) -> (crate::rules::Rules, crate::rules::Adjustments) {
+    (
+        cfg.rules_in_force(at, today).into_owned(),
+        crate::rules::Adjustments::new(
+            cfg.extra.for_day(today),
+            // The ceiling a practice gate puts on today. A gated child's dashboard must show the
+            // day he actually has, not the one his daily limit names.
+            crate::probe::live_gate_cap(cfg, probe_status, today),
+        ),
+    )
 }
 
 #[derive(Deserialize)]
@@ -624,8 +668,8 @@ pub async fn re_anchor(State(state): State<AppState>) -> Result<Json<Value>, App
 /// [`crate::screentime::build_report`] collapses duplicate dates by preferring the richer row, and
 /// that rule is private to it. Restating it here would put one fact in two places — the defect
 /// class this codebase keeps finding — and the two would drift the first time either changed.
-/// It would also inherit `build_report`'s 365-day clamp and its exclusion of today, both correct
-/// for a chart and both silent data loss in an export.
+/// It would also inherit `build_report`'s shape for a card — one calendar period at a time, its
+/// lists capped — which is right on screen and silent data loss in an export.
 ///
 /// # What it cannot recover
 ///
@@ -2039,20 +2083,13 @@ pub async fn usage_today(
     scope: axum::Extension<crate::pairing::Scope>,
 ) -> Result<Json<Value>, AppError> {
     let today = crate::config::today();
-    // `rules_in_force`, not `rules`: while a scheduled routine is in force it is that routine's
-    // budget the enforcer counts against, so showing the base one here would put a number on the
-    // dashboard that nothing is enforcing.
-    let (rules, extra, gate_cap, active_routine, own_gate, app_extra) = {
+    let (rules, adjustments, active_routine, own_gate, app_extra) = {
         let cfg = crate::state::recover_read(&state.config);
         let at = crate::clock::now();
+        let (rules, adjustments) = rules_for_today(&cfg, &state.probe_status, at, today);
         (
-            // With today's per-app raises applied, as the enforcer reads them: a row's limit is
-            // the one being enforced.
-            cfg.rules_in_force(at, today).into_owned(),
-            cfg.extra.for_day(today),
-            // The ceiling a practice gate puts on today, from the same guard. A gated child's
-            // dashboard must show the day he actually has, not the one his daily limit names.
-            crate::probe::live_gate_cap(&cfg, &state.probe_status, today),
+            rules,
+            adjustments,
             cfg.active_routine_at(at).map(str::to_string),
             // An integration's own gate, for the read-back below — from the same guard, so it
             // agrees with the ceiling above about what the ledger said.
@@ -2080,7 +2117,7 @@ pub async fn usage_today(
     let mut summary = crate::rules::today_summary(
         &rules,
         today,
-        crate::rules::Adjustments::new(extra, gate_cap),
+        adjustments,
         &usage,
         enforcer_age_secs,
         cert_days_left,
@@ -2226,10 +2263,10 @@ pub async fn child_status(
 
 /// How many completed days the child's own page shows.
 ///
-/// A week, not the parent's 7/30/90. The purpose here is different: the parent's report is for
-/// spotting a change, and the child's is for recognising their own pattern, which a week does and
-/// a quarter buries. It is also the number that fits on a phone under the figure that page exists
-/// to answer, without turning a one-question page into a second dashboard.
+/// A fixed week, not the parent's choice of day, week or month. The purpose here is different: the
+/// parent's report is for spotting a change, and the child's is for recognising their own pattern,
+/// which a week does and a quarter buries. It is also the number that fits on a phone under the
+/// figure that page exists to answer, without turning a one-question page into a second dashboard.
 const RECENT_DAYS: u32 = 7;
 
 /// `GET /api/rules` → the current usage rules (budget, blocklist, per-app limits).

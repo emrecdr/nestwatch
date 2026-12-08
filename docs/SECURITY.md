@@ -31,7 +31,7 @@ authenticated session*:
 | **Push tonight's bedtime back** (+15/+30/+60, stacking, until the trusted clock passes it) | `POST /api/curfew/extend` |
 | Read / change usage rules (budget, blocklist, per-app limits) | `GET`·`POST /api/rules` |
 | Read the access log / usage history | `GET /api/audit`, `GET /api/usage` |
-| Read the screen-time report (per-day totals and per-app minutes, up to a year back) | `GET /api/screentime` |
+| Read the screen-time report for any day, week or month still held — per-day totals, minutes per hour and per app, today so far included | `GET /api/screentime` |
 | See pending time requests | `GET /api/time-requests` |
 | Approve / deny a time request (grants screen time) | `POST /api/time-requests/{id}/approve`·`deny` |
 | Grant screen time directly, without a request | `POST /api/extra-time` |
@@ -463,7 +463,8 @@ open the door on its own.
   classified.
 - Further append-only logs live beside it with independent retention: `usage.jsonl` (usage
   history — session edges, countdowns, enforcement actions — read-only via `GET /api/usage`),
-  `screentime.jsonl` (one rollup row per completed day, read-only via `GET /api/screentime`; kept
+  `screentime.jsonl` (one rollup row per completed day, read-only via `GET /api/screentime`, which
+  reads today's row from the `usage_state.json` sidecar below; kept
   in its own file so the higher-volume events in `usage.jsonl` cannot rotate the daily history
   away, whether that volume is incidental or deliberately generated),
   `time_requests.jsonl` (the event-sourced approval queue), and `time_codes.jsonl` (issued/
@@ -820,10 +821,10 @@ stopped the parent. `uninstall --purge` deletes all of it irreversibly and offer
 copy first.
 
 - **It is the same prize as everything else above**, not a wider one: an authenticated session could
-  already read every day of history through `GET /api/screentime`, one window at a time. This makes
-  it one file instead of many requests. It adds convenience for the attacker who already won, and it
-  changes nothing about who can reach it — same `require_auth`, same LAN gate, same origin check,
-  same `Cache-Control: no-store`.
+  already read every day of history through `GET /api/screentime`, one day, week or month at a
+  time. This makes it one file instead of many requests. It adds convenience for the attacker who
+  already won, and it changes nothing about who can reach it — same `require_auth`, same LAN gate,
+  same origin check, same `Cache-Control: no-store`.
 - **It is audited**, one line per call. Unlike the capture timer, nothing can reach this in a loop,
   so a line each is right and cannot evict the log.
 - **It is verbatim.** Rows are returned exactly as stored — duplicate dates preserved, nothing

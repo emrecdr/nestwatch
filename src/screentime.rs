@@ -19,8 +19,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
-use chrono::NaiveDate;
-use serde::Serialize;
+use chrono::{Datelike, Days, Months, NaiveDate};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::jsonl::JsonlLog;
@@ -61,6 +61,71 @@ impl ScreentimeLog {
     pub fn recent_including_rotated(&self, limit: usize) -> Vec<Value> {
         self.0
             .recent_matching_including_rotated(ROLLUP_EVENT, limit)
+    }
+}
+
+/// Which calendar period the Activity card shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PeriodKind {
+    Day,
+    /// Monday to Sunday, as weeks run in Dutch and Turkish, two of the dashboard's three
+    /// languages.
+    Week,
+    /// The calendar month.
+    Month,
+}
+
+/// A calendar day, week or month, and the one of the same kind just before it, which the
+/// report's change is measured against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Period {
+    pub kind: PeriodKind,
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+    pub prev_from: NaiveDate,
+    pub prev_to: NaiveDate,
+}
+
+impl Period {
+    /// The period of `kind` holding `date`. A date after `today` is read as today: it comes from a
+    /// URL or a clock the child may have moved, and no period that has not begun has anything in
+    /// it.
+    ///
+    /// `None` only where chrono cannot represent the period or the one before it, at the very
+    /// ends of its calendar. The caller answers that as a bad request, never with a panic.
+    pub fn containing(kind: PeriodKind, date: NaiveDate, today: NaiveDate) -> Option<Self> {
+        let (from, to) = bounds(kind, date.min(today))?;
+        let (prev_from, prev_to) = bounds(kind, from.pred_opt()?)?;
+        Some(Self {
+            kind,
+            from,
+            to,
+            prev_from,
+            prev_to,
+        })
+    }
+
+    /// Whether `date` is one of the period's days, its first and last included.
+    pub fn holds(&self, date: NaiveDate) -> bool {
+        self.from <= date && date <= self.to
+    }
+}
+
+/// The first and last day of the period of `kind` holding `date`.
+fn bounds(kind: PeriodKind, date: NaiveDate) -> Option<(NaiveDate, NaiveDate)> {
+    match kind {
+        PeriodKind::Day => Some((date, date)),
+        PeriodKind::Week => {
+            let back = u64::from(date.weekday().num_days_from_monday());
+            let from = date.checked_sub_days(Days::new(back))?;
+            Some((from, from.checked_add_days(Days::new(6))?))
+        }
+        PeriodKind::Month => {
+            let from = date.with_day(1)?;
+            let next = from.checked_add_months(Months::new(1))?;
+            Some((from, next.pred_opt()?))
+        }
     }
 }
 
@@ -120,6 +185,11 @@ pub struct DayRow {
     /// again: empty for any day recorded before groups were written to history, which is not the
     /// same as a day whose categories went unused.
     pub groups: Vec<AppMinutes>,
+    /// Minutes in each hour of the day, `[0]` being midnight to one, or `None` for a day recorded
+    /// before hours were: unknown, not 24 zeroes.
+    pub hours: Option<Vec<u64>>,
+    /// This row is today, so far. Set whether or not today is measured, so the card can name it.
+    pub today: bool,
 }
 
 impl DayRow {
@@ -147,6 +217,8 @@ impl DayRow {
             focused: heaviest_first(row.focused),
             pages: heaviest_first(row.pages),
             groups: heaviest_first(row.groups),
+            hours: row.hours,
+            today: false,
         }
     }
 
@@ -163,26 +235,41 @@ impl DayRow {
             focused: Vec::new(),
             pages: Vec::new(),
             groups: Vec::new(),
+            hours: None,
+            today: false,
         }
     }
 }
 
-/// The windowed report served at `GET /api/screentime`.
+/// The report for one calendar period, served at `GET /api/screentime`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Report {
+    /// The period's kind and its first and last day, `YYYY-MM-DD`. `to` is the calendar end, which
+    /// can be after today; `days` stops at today.
+    pub period: PeriodKind,
+    pub from: String,
+    pub to: String,
+    /// The period of the same kind just before, which `change_pct` compares against.
+    pub prev_from: String,
+    pub prev_to: String,
+    /// Today falls in the period, so its last row is today so far and the next period has not
+    /// begun.
+    pub includes_today: bool,
+    /// One row per day from `from` to the earlier of `to` and today.
     pub days: Vec<DayRow>,
-    /// Total across **measured** days only.
+    /// Total across **measured** days only, today so far included.
     pub total_mins: u64,
-    /// How many days in the window actually had a row.
+    /// How many days in the period actually had a row, today included.
     pub measured_days: usize,
-    /// Mean over measured days, or `None` if none were. Averaging unmeasured days as zero would
-    /// understate usage by exactly the amount that is unknown.
+    /// Mean over the measured days **before today**, or `None` if there were none. Averaging
+    /// unmeasured days as zero would understate usage by exactly the amount that is unknown, and
+    /// counting a half-over today would drag the average down every morning.
     pub daily_avg_mins: Option<u64>,
-    /// Total over the immediately preceding window of the same length, or `None` if it had no
-    /// measured days.
-    pub prev_total_mins: Option<u64>,
-    /// Percentage change against `prev_total_mins`. `None` — never `0` — when there is no
-    /// baseline, so an absent comparison cannot read as "no change".
+    /// The same mean over the previous period, or `None` if it had no measured day.
+    pub prev_daily_avg_mins: Option<u64>,
+    /// Percentage change of `daily_avg_mins` against `prev_daily_avg_mins`: averages rather than
+    /// totals, because periods differ in length and the current one may be unfinished. `None` —
+    /// never `0` — when there is no baseline, so an absent comparison cannot read as "no change".
     pub change_pct: Option<i64>,
     /// Minutes each app was **running**, summed across every measured day in the window.
     ///
@@ -194,15 +281,17 @@ pub struct Report {
     /// rule `total_mins` follows, and for the same reason: a day nothing was watching contributes
     /// no evidence, and treating it as a zero would understate by exactly the unknown amount.
     pub app_totals: Vec<AppMinutes>,
-    /// Minutes each app actually had **focus**, summed the same way. Empty for a window whose days
-    /// all predate foreground tracking, which is not the same as zero focus.
+    /// Minutes each app actually had **focus**, summed the same way but capped at
+    /// [`crate::foreground::MAX_APPS`], so the Activity card can list every app he used. Empty for
+    /// a period whose days all predate foreground tracking, which is not the same as zero focus.
     pub focus_totals: Vec<AppMinutes>,
     /// Minutes per browser page title, summed the same way.
     pub page_totals: Vec<AppMinutes>,
     /// Minutes per **app group**, summed the same way. The category view: "Games: 14 h" rather
     /// than twenty rows of executable names.
     pub group_totals: Vec<AppMinutes>,
-    /// Apps that turned up for the first time on the most recent day with focus evidence.
+    /// Apps that turned up for the first time in the period, against every earlier day with
+    /// focus evidence.
     ///
     /// `None` when the question cannot be answered honestly — see [`first_seen_in`]. The UI must
     /// distinguish that from `Some` with an empty `apps`, which means "checked, nothing new".
@@ -215,8 +304,8 @@ pub struct Report {
     ///
     /// It exists because rotation *deletes*. `jsonl::append_line` keeps two 2 MiB generations and
     /// clobbers the older one, with no prune, no retention setting and no notice — so a parent
-    /// reading a 90-day report has no way to learn the tool will never show them a year, and the
-    /// oldest days leave silently long before anyone runs `uninstall --purge`. Of the three options
+    /// stepping back month by month has no way to learn the tool will never show them a year, and
+    /// the oldest days leave silently long before anyone runs `uninstall --purge`. Of the three options
     /// weighed for that (`docs/DECLINED-OPTIONS.md`, raised as O67), this is the cheapest and the
     /// only one that changes nothing about what is stored: it turns a silent loss into a visible
     /// limit.
@@ -268,10 +357,8 @@ const TOP_FIRST_SEEN: usize = 8;
 // exists to keep out, rendering as "First seen , against 0 earlier days of history".
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct FirstSeen {
-    /// The day these were first seen, `YYYY-MM-DD`. The most recent **completed** day with focus
-    /// evidence — never today, because today's rollup has not been written yet.
-    pub date: String,
-    /// The names, heaviest first, capped at [`TOP_FIRST_SEEN`].
+    /// The apps first seen inside the period, each with its on-screen minutes there, heaviest
+    /// first, capped at [`TOP_FIRST_SEEN`].
     pub apps: Vec<AppMinutes>,
     /// How many first appeared, which can exceed `apps.len()`.
     pub count: usize,
@@ -294,28 +381,30 @@ pub struct FirstSeen {
     pub baseline_overflow: bool,
 }
 
-/// Compute [`FirstSeen`] for the newest day in `history` that carries focus evidence.
+/// Compute [`FirstSeen`] for the days `from..=to`: the apps whose first day with focus evidence,
+/// in everything `history` holds, falls inside them.
 ///
 /// `None` — rather than an empty result — whenever the question cannot be answered honestly:
 ///
-/// * no day carries focus evidence (the watcher has never reported, or every row predates it);
-/// * the newest such day is the only one, so there is no baseline and *everything* would look new;
-/// * the baseline exceeded [`MAX_BASELINE_APPS`], where a partial answer would invent new apps.
+/// * no day before `from` carries focus evidence (the watcher has never reported, or every row
+///   predates it), so there is no baseline and *everything* would look new;
+/// * no day inside the period carries evidence, so there is nothing to ask about.
+///
+/// The baseline exceeding [`MAX_BASELINE_APPS`] is answered, not `None`: see
+/// [`FirstSeen::baseline_overflow`].
 ///
 /// A day with an empty `focused` map is treated as carrying **no evidence**, not as evidence of
 /// nothing. That is the same rule `DayRow::focused` documents: an absent map means the watcher was
 /// not running or the build did not record it, and reading it as "no app had focus" would make
 /// every app look new the following day.
-fn first_seen_in(history: &BTreeMap<NaiveDate, ParsedRow>) -> Option<FirstSeen> {
-    // Newest day with evidence is the subject; everything strictly before it is the baseline.
-    let (&target, row) = history
-        .iter()
-        .rev()
-        .find(|(_, row)| !row.focused.is_empty())?;
-
+fn first_seen_in(
+    history: &BTreeMap<NaiveDate, ParsedRow>,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> Option<FirstSeen> {
     let mut baseline: BTreeSet<&str> = BTreeSet::new();
     let mut baseline_days = 0usize;
-    for (_, earlier) in history.range(..target) {
+    for (_, earlier) in history.range(..from) {
         if earlier.focused.is_empty() {
             continue;
         }
@@ -326,7 +415,6 @@ fn first_seen_in(history: &BTreeMap<NaiveDate, ParsedRow>) -> Option<FirstSeen> 
                 // Say that it stopped, rather than returning the `None` a fresh install also
                 // returns. See `FirstSeen::baseline_overflow`.
                 return Some(FirstSeen {
-                    date: target.to_string(),
                     apps: Vec::new(),
                     count: 0,
                     baseline_days,
@@ -339,26 +427,44 @@ fn first_seen_in(history: &BTreeMap<NaiveDate, ParsedRow>) -> Option<FirstSeen> 
         return None;
     }
 
-    let mut fresh: Vec<AppMinutes> = row
-        .focused
-        .iter()
-        .filter(|a| !baseline.contains(a.name.as_str()))
-        .cloned()
-        .collect();
-    // A day that introduced nothing is the normal case, and it is still an answer worth returning:
-    // the UI can say so, or say nothing, but it must not be confused with "we could not tell".
-    // `None` is reserved for the latter. That case needs no branch of its own — an empty `fresh`
-    // sorts and truncates to itself and reports `count: 0`, which is precisely the answer.
+    // An empty period rather than a panic: `BTreeMap::range` panics when its start is past its end.
+    let inside = (from <= to).then(|| history.range(from..=to));
+    let mut evidence = false;
+    let mut fresh: BTreeMap<&str, u64> = BTreeMap::new();
+    for (_, row) in inside.into_iter().flatten() {
+        if row.focused.is_empty() {
+            continue;
+        }
+        evidence = true;
+        for app in &row.focused {
+            if !baseline.contains(app.name.as_str()) {
+                *fresh.entry(app.name.as_str()).or_insert(0) += app.minutes;
+            }
+        }
+    }
+    if !evidence {
+        return None;
+    }
+
+    // A period that introduced nothing is the normal case, and it is still an answer worth
+    // returning: the UI can say so, but it must not be confused with "we could not tell". `None`
+    // is reserved for the latter.
     //
     // There is a second `FirstSeen` literal above, on the overflow path, and keeping the two in
     // step is the compiler's job rather than a reader's: the struct deliberately does not derive
     // `Default`, so a field added to one literal and not the other fails to build instead of
-    // defaulting quietly. (This comment previously asserted the opposite.)
+    // defaulting quietly.
+    let mut fresh: Vec<AppMinutes> = fresh
+        .into_iter()
+        .map(|(name, minutes)| AppMinutes {
+            name: name.to_string(),
+            minutes,
+        })
+        .collect();
     sort_heaviest_first(&mut fresh);
     let count = fresh.len();
     fresh.truncate(TOP_FIRST_SEEN);
     Some(FirstSeen {
-        date: target.to_string(),
         apps: fresh,
         count,
         baseline_days,
@@ -370,7 +476,7 @@ fn first_seen_in(history: &BTreeMap<NaiveDate, ParsedRow>) -> Option<FirstSeen> 
 ///
 /// Takes an extractor rather than a key string so a typo cannot silently produce an empty list —
 /// the compiler picks the field, not a lookup that quietly misses.
-fn totals_across<F>(days: &[DayRow], pick: F) -> Vec<AppMinutes>
+fn totals_across<F>(days: &[DayRow], cap: usize, pick: F) -> Vec<AppMinutes>
 where
     F: Fn(&DayRow) -> &Vec<AppMinutes>,
 {
@@ -396,7 +502,7 @@ where
         .collect();
     // Heaviest first, ties by name so the order is stable across refreshes.
     sort_heaviest_first(&mut rows);
-    rows.truncate(TOP_OVER_WINDOW);
+    rows.truncate(cap);
     rows
 }
 
@@ -408,6 +514,7 @@ struct ParsedRow {
     focused: Vec<AppMinutes>,
     pages: Vec<AppMinutes>,
     groups: Vec<AppMinutes>,
+    hours: Option<Vec<u64>>,
 }
 
 impl ParsedRow {
@@ -419,7 +526,7 @@ impl ParsedRow {
     /// would otherwise outrank a modern row naming one — the richer row losing the tie and having
     /// its extra dimensions discarded, invisibly, because the day still renders. Only within the
     /// same generation does the field count decide.
-    fn detail(&self) -> (bool, bool, usize) {
+    fn detail(&self) -> (bool, bool, bool, usize) {
         // Newest generation first, then the next, then the count. Ranking on the count alone let a
         // wide row from an older build outrank a narrow modern one and silently discard the richer
         // data — a row that knows about a *kind* of measurement beats one that does not, however
@@ -428,9 +535,13 @@ impl ParsedRow {
         // Groups came after focus, so they lead. A row from a build that recorded neither sorts
         // below both, which is what we want when the same date arrives from `screentime.jsonl` and
         // the legacy `usage.jsonl`.
+        //
+        // Hours came after groups, so they lead now.
+        let knows_hours = self.hours.is_some();
         let knows_groups = !self.groups.is_empty();
         let knows_focus = !self.focused.is_empty() || !self.pages.is_empty();
         (
+            knows_hours,
             knows_groups,
             knows_focus,
             self.apps.len() + self.focused.len() + self.pages.len() + self.groups.len(),
@@ -457,8 +568,19 @@ fn parse_row(v: &Value) -> Option<(NaiveDate, ParsedRow)> {
             focused: app_minutes(v, "focused"),
             pages: app_minutes(v, "pages"),
             groups: app_minutes(v, "groups"),
+            hours: hours(v),
         },
     ))
+}
+
+/// Read a row's `hours`: exactly 24 whole numbers, or `None`. Anything else is a damaged line, and
+/// a chart drawn from a damaged line would put minutes in the wrong hours.
+fn hours(v: &Value) -> Option<Vec<u64>> {
+    let list = v.get("hours")?.as_array()?;
+    if list.len() != 24 {
+        return None;
+    }
+    list.iter().map(Value::as_u64).collect()
 }
 
 /// Read one `{name: minutes}` map out of a stored row, unsorted: `DayRow::measured` sorts the days
@@ -489,6 +611,10 @@ fn window_total(
     from: NaiveDate,
     to: NaiveDate,
 ) -> (u64, usize) {
+    // An empty range, not a panic: `BTreeMap::range` panics when its start is past its end.
+    if from > to {
+        return (0, 0);
+    }
     let mut total = 0;
     let mut count = 0;
     for (_, row) in by_date.range(from..=to) {
@@ -560,30 +686,14 @@ pub fn recent_totals(rows: &[Value], today: NaiveDate, days: u32) -> Vec<DayTota
 
 /// The `days` completed days ending yesterday, oldest first.
 ///
-/// One definition of "the window", because there are two callers and the rule is not obvious:
-/// the window **ends yesterday**, never today, since today's rollup has not been written and
-/// rendering it would show a confident zero for the day being lived through. Both callers had
-/// their own copy of that `pred_opt` guard, the `days - 1` span arithmetic, and a hand-rolled
-/// cursor loop with a `succ_opt` overflow break — three chances each to get the boundary wrong,
-/// and nothing that would have failed if the two drifted apart by a day.
-///
-/// Empty when `today` is the minimum representable date, which is the same "there is no completed
-/// day to report" both copies handled by returning early.
+/// The window **ends yesterday**, never today, since today's rollup has not been written and
+/// rendering it would show a confident zero for the day being lived through. Empty when `today`
+/// is the minimum representable date: there is no completed day to report.
 fn window_ending_yesterday(today: NaiveDate, days: u32) -> impl Iterator<Item = NaiveDate> {
-    let end = today.pred_opt();
-    let start = end.map(|e| e - chrono::Duration::days(i64::from(days) - 1));
-    // `successors` rather than a loop: it stops at the end date, and `succ_opt` returning `None`
-    // (the maximum representable date) ends it rather than wrapping.
-    //
-    // `take` holds the window to the days asked for even if the end test above were ever wrong.
-    // Turned into `>`, that test let a one-day window run on toward the last date chrono can
-    // represent, millions of days, and the test suite hung instead of failing (the weekly mutation
-    // run, `docs/DECLINED-OPTIONS.md` O109). Both callers clamp `days` to at least 1, so for every
-    // real input this changes nothing.
-    std::iter::successors(start, move |cur| {
-        cur.succ_opt().filter(|next| Some(*next) <= end)
-    })
-    .take(days as usize)
+    today
+        .pred_opt()
+        .into_iter()
+        .flat_map(move |end| dates(end - chrono::Duration::days(i64::from(days) - 1), end))
 }
 
 /// Every rollup row available, from both the dedicated store and the legacy usage log.
@@ -603,18 +713,20 @@ pub fn history_rows(screentime: &ScreentimeLog, usage: &crate::usage::UsageLog) 
     rows
 }
 
-/// Build the report for the `days` completed days ending yesterday.
+/// Build the report for `period`, with `live` — today's row so far, from `rules::live_row` —
+/// standing for today when the period holds it.
 ///
 /// Pure: every input is a parameter, so the whole thing is unit-testable without touching disk or
-/// a clock. The `date` field is treated as untrusted — it originates from a wall clock the child
-/// may be able to move — so rows dated today or later are ignored and duplicate dates collapse
-/// deterministically.
-pub fn build_report(rows: &[Value], today: NaiveDate, days: u32) -> Report {
-    // Defence in depth: Task 5's `/api/screentime` handler already clamps `days` to 365 before
-    // calling here, but this function is public and pure, so it must not rely on the caller for
-    // panic-safety against an absurd window width.
-    let days = days.clamp(1, 365);
-
+/// a clock. The `date` field of a stored row is treated as untrusted — it originates from a wall
+/// clock the child may be able to move — so stored rows dated today or later are ignored and
+/// duplicate dates collapse deterministically. Today comes only from `live`, and only when `live`
+/// is dated today.
+pub fn build_report(
+    rows: &[Value],
+    live: Option<&Value>,
+    today: NaiveDate,
+    period: &Period,
+) -> Report {
     let mut by_date: BTreeMap<NaiveDate, ParsedRow> = BTreeMap::new();
     for v in rows {
         let Some((date, parsed)) = parse_row(v) else {
@@ -634,102 +746,102 @@ pub fn build_report(rows: &[Value], today: NaiveDate, days: u32) -> Report {
         }
     }
 
-    let Some(end) = today.pred_opt() else {
-        // `today` is the minimum representable date; there is no completed day to report.
-        return Report {
-            days: Vec::new(),
-            total_mins: 0,
-            measured_days: 0,
-            daily_avg_mins: None,
-            prev_total_mins: None,
-            change_pct: None,
-            app_totals: Vec::new(),
-            focus_totals: Vec::new(),
-            page_totals: Vec::new(),
-            group_totals: Vec::new(),
-            first_seen: None,
-            // `by_date` is necessarily empty here: every row was skipped by the `date >= today`
-            // filter above, because `today` is the minimum representable date.
-            history_from: None,
-        };
-    };
-    let span = chrono::Duration::days(i64::from(days) - 1);
-    let start = end - span;
+    // From `by_date` before today joins it: the question this answers is "how far back can this
+    // tool see at all", a property of what rotation has left on disk, and it must not move when
+    // the parent steps to another period.
+    let history_from = by_date.keys().next().map(NaiveDate::to_string);
 
-    // Everything that only reads the retained history comes first. The window's own rows are then
-    // moved out of `by_date` rather than copied, and nothing reads it after that: every retained
-    // day is still parsed, but only the days shown are moved into the report and sorted.
-    let (total_mins, measured_days) = window_total(&by_date, start, end);
+    let includes_today = period.holds(today);
+    if includes_today
+        && let Some((date, parsed)) = live.and_then(parse_row)
+        && date == today
+    {
+        by_date.insert(today, parsed);
+    }
 
-    let (prev_total_mins, prev_measured) = match start.pred_opt() {
-        Some(prev_end) => {
-            let (t, c) = window_total(&by_date, prev_end - span, prev_end);
-            (Some(t), c)
+    let last = period.to.min(today);
+    let (total_mins, measured_days) = window_total(&by_date, period.from, last);
+    // Completed days only. `pred_opt` is `None` only at the first date chrono has, where no day
+    // can have been completed.
+    let daily_avg_mins = today
+        .pred_opt()
+        .and_then(|yesterday| mean(window_total(&by_date, period.from, last.min(yesterday))));
+    let prev_daily_avg_mins = mean(window_total(&by_date, period.prev_from, period.prev_to));
+    let change_pct = match (daily_avg_mins, prev_daily_avg_mins) {
+        // Zero to zero is a genuine 0% change. Zero to nonzero has no percentage (it would divide
+        // by zero), so it stays `None` — do not "fix" this into a division later.
+        (Some(now), Some(0)) => (now == 0).then_some(0),
+        (Some(now), Some(prev)) => {
+            let (now, prev) = (
+                i64::try_from(now).unwrap_or(i64::MAX),
+                i64::try_from(prev).unwrap_or(i64::MAX),
+            );
+            Some(now.saturating_sub(prev).saturating_mul(100) / prev)
         }
-        None => (None, 0),
-    };
-
-    let change_pct = match prev_total_mins {
-        // A fully-measured previous window totaling zero is a real baseline, not an absent one —
-        // `prev_total_mins` already reports `Some(0)` for it, and `change_pct` must agree. Zero to
-        // zero is a genuine 0% change. Zero to nonzero has an undefined percentage (division by
-        // zero), so it stays `None` — do not "fix" this into a divide-by-zero later.
-        Some(0) if prev_measured > 0 => {
-            if total_mins == 0 {
-                Some(0)
-            } else {
-                None
-            }
-        }
-        Some(prev) if prev_measured > 0 => Some(
-            (i64::try_from(total_mins).unwrap_or(i64::MAX)
-                - i64::try_from(prev).unwrap_or(i64::MAX))
-                * 100
-                / i64::try_from(prev).unwrap_or(1),
-        ),
         _ => None,
     };
 
-    // From `by_date` — every completed day in the retained history — rather than from `day_rows`,
-    // which is only the chosen window. "First seen" must mean first in everything we know, not
-    // first in the last seven days; otherwise narrowing the range would invent new apps, and the
-    // same app would be "new" or not depending on which button the parent last pressed.
-    let first_seen = first_seen_in(&by_date);
+    // From `by_date` — every day in the retained history, today so far included — rather than
+    // from `day_rows`, which is only the chosen period. "First seen" must mean first in everything
+    // we know, not first in the days on screen; otherwise narrowing the range would invent new
+    // apps.
+    let first_seen = first_seen_in(&by_date, period.from, last);
 
-    // From `by_date` rather than `day_rows` for the same reason `first_seen` is: this is a fact
-    // about the whole retained history, and reading it from the window would make it move every
-    // time the parent pressed 7 / 30 / 90.
-    let history_from = by_date.keys().next().map(NaiveDate::to_string);
-
-    // Same window as the child's own view, from the same definition — see
-    // `window_ending_yesterday`. `start`/`end` are still needed above for `window_total` and the
-    // previous-period comparison, so the guard above stays; only the walk is shared.
-    let day_rows: Vec<DayRow> = window_ending_yesterday(today, days)
-        .map(|cursor| match by_date.remove(&cursor) {
-            Some(row) => DayRow::measured(cursor, row),
-            None => DayRow::unmeasured(cursor),
+    // The period's rows are moved out of `by_date` rather than copied: nothing reads it after
+    // this.
+    let day_rows: Vec<DayRow> = dates(period.from, last)
+        .map(|cursor| {
+            let mut day = match by_date.remove(&cursor) {
+                Some(row) => DayRow::measured(cursor, row),
+                None => DayRow::unmeasured(cursor),
+            };
+            day.today = cursor == today;
+            day
         })
         .collect();
 
-    let app_totals = totals_across(&day_rows, |d| &d.apps);
-    let focus_totals = totals_across(&day_rows, |d| &d.focused);
-    let page_totals = totals_across(&day_rows, |d| &d.pages);
-    let group_totals = totals_across(&day_rows, |d| &d.groups);
-
     Report {
+        period: period.kind,
+        from: period.from.to_string(),
+        to: period.to.to_string(),
+        prev_from: period.prev_from.to_string(),
+        prev_to: period.prev_to.to_string(),
+        includes_today,
         first_seen,
         history_from,
-        app_totals,
-        focus_totals,
-        page_totals,
-        group_totals,
+        app_totals: totals_across(&day_rows, TOP_OVER_WINDOW, |d| &d.apps),
+        // Every app, because "what is he doing on the PC" is about the apps nobody limited. Bounded
+        // all the same: a row holds at most `MAX_APPS` names, but a period's union need not.
+        focus_totals: totals_across(&day_rows, crate::foreground::MAX_APPS, |d| &d.focused),
+        page_totals: totals_across(&day_rows, TOP_OVER_WINDOW, |d| &d.pages),
+        group_totals: totals_across(&day_rows, TOP_OVER_WINDOW, |d| &d.groups),
         days: day_rows,
         total_mins,
         measured_days,
-        daily_avg_mins: (measured_days > 0).then(|| total_mins / measured_days as u64),
-        prev_total_mins: (prev_measured > 0).then_some(prev_total_mins).flatten(),
+        daily_avg_mins,
+        prev_daily_avg_mins,
         change_pct,
     }
+}
+
+/// The mean of a `(total, count)` pair from [`window_total`], or `None` for no measured day.
+fn mean((total, count): (u64, usize)) -> Option<u64> {
+    (count > 0).then(|| total / count as u64)
+}
+
+/// Every date from `from` to `to`, inclusive, oldest first; nothing when `from` is past `to`.
+///
+/// `successors` rather than a loop: `succ_opt` returning `None` at the last date chrono can
+/// represent ends the walk rather than wrapping. `take` bounds it by the span even if the end
+/// test were ever wrong: turned into `>`, that test once let a one-day window run on toward that
+/// last date, millions of days, and the suite hung instead of failing (the weekly mutation run,
+/// `docs/DECLINED-OPTIONS.md` O109).
+fn dates(from: NaiveDate, to: NaiveDate) -> impl Iterator<Item = NaiveDate> {
+    let span = usize::try_from((to - from).num_days().saturating_add(1)).unwrap_or(0);
+    std::iter::successors(Some(from), move |cur| {
+        cur.succ_opt().filter(|next| *next <= to)
+    })
+    .take(span)
 }
 
 #[cfg(test)]
@@ -767,6 +879,341 @@ mod tests {
         NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
     }
 
+    // --- Calendar periods ------------------------------------------------------------------------
+
+    fn period(kind: PeriodKind, date: &str, today: &str) -> Period {
+        Period::containing(kind, d(date), d(today)).expect("a representable period")
+    }
+
+    /// `from`, `to`, `prev_from`, `prev_to`, as the dates a reader would write them.
+    fn span(p: &Period) -> [String; 4] {
+        [p.from, p.to, p.prev_from, p.prev_to].map(|x| x.to_string())
+    }
+
+    #[test]
+    fn a_week_runs_monday_to_sunday() {
+        let p = period(PeriodKind::Week, "2026-12-02", "2026-12-08");
+        assert_eq!(
+            span(&p),
+            ["2026-11-30", "2026-12-06", "2026-11-23", "2026-11-29"]
+        );
+        assert_eq!(p.kind, PeriodKind::Week);
+    }
+
+    #[test]
+    fn a_monday_and_a_sunday_belong_to_their_own_week() {
+        for date in ["2026-11-30", "2026-12-06"] {
+            let p = period(PeriodKind::Week, date, "2026-12-08");
+            assert_eq!((p.from, p.to), (d("2026-11-30"), d("2026-12-06")), "{date}");
+        }
+    }
+
+    #[test]
+    fn a_week_crosses_the_new_year() {
+        let p = period(PeriodKind::Week, "2027-01-01", "2027-01-05");
+        assert_eq!((p.from, p.to), (d("2026-12-28"), d("2027-01-03")));
+    }
+
+    #[test]
+    fn a_month_is_the_calendar_month_with_the_one_before_it() {
+        let p = period(PeriodKind::Month, "2026-12-15", "2026-12-20");
+        assert_eq!(
+            span(&p),
+            ["2026-12-01", "2026-12-31", "2026-11-01", "2026-11-30"]
+        );
+        let january = period(PeriodKind::Month, "2027-01-10", "2027-01-20");
+        assert_eq!(
+            (january.prev_from, january.prev_to),
+            (d("2026-12-01"), d("2026-12-31")),
+            "January's previous month is last year's December"
+        );
+    }
+
+    #[test]
+    fn february_has_its_own_length() {
+        let today = "2028-12-01";
+        assert_eq!(
+            period(PeriodKind::Month, "2028-02-10", today).to,
+            d("2028-02-29")
+        );
+        assert_eq!(
+            period(PeriodKind::Month, "2027-02-10", today).to,
+            d("2027-02-28")
+        );
+        let march = period(PeriodKind::Month, "2028-03-10", today);
+        assert_eq!(
+            (march.prev_from, march.prev_to),
+            (d("2028-02-01"), d("2028-02-29"))
+        );
+    }
+
+    #[test]
+    fn a_day_is_itself_with_the_day_before() {
+        let p = period(PeriodKind::Day, "2026-12-08", "2026-12-08");
+        assert_eq!(
+            span(&p),
+            ["2026-12-08", "2026-12-08", "2026-12-07", "2026-12-07"]
+        );
+    }
+
+    /// A date from a clock the child moved, or a hand-typed URL, cannot open a period that has not
+    /// happened yet.
+    #[test]
+    fn a_date_after_today_is_read_as_today() {
+        let p = period(PeriodKind::Week, "2027-03-01", "2026-12-08");
+        assert_eq!((p.from, p.to), (d("2026-12-07"), d("2026-12-13")));
+    }
+
+    #[test]
+    fn the_ends_of_the_calendar_answer_none_rather_than_panic() {
+        let (min, max) = (NaiveDate::MIN, NaiveDate::MAX);
+        assert!(Period::containing(PeriodKind::Month, max, max).is_none());
+        assert!(Period::containing(PeriodKind::Day, min, max).is_none());
+        let after_min = min.succ_opt().expect("a day after the first");
+        assert!(
+            Period::containing(PeriodKind::Day, after_min, max).is_some(),
+            "the second day there is has a day before it"
+        );
+    }
+
+    // --- A period's report, today included ------------------------------------------------------
+
+    fn week_of(date: &str, today: &str) -> Period {
+        period(PeriodKind::Week, date, today)
+    }
+
+    /// A period holds its first and its last day, and neither neighbour: the test the report and
+    /// the today-row budget both ask, so it is written once.
+    #[test]
+    fn a_period_holds_its_first_and_last_day_and_neither_neighbour() {
+        let p = week_of("2026-12-02", "2026-12-20");
+        let holds = |s: &str| p.holds(d(s));
+        assert_eq!(
+            [
+                holds("2026-11-29"),
+                holds("2026-11-30"),
+                holds("2026-12-06"),
+                holds("2026-12-07")
+            ],
+            [false, true, true, false]
+        );
+    }
+
+    /// Tuesday 2026-12-08: this week holds Monday's finished day and today so far. A stored row
+    /// dated today can only come from a moved clock, and stays ignored.
+    #[test]
+    fn todays_live_row_ends_a_period_that_includes_today() {
+        let rows = vec![row("2026-12-07", 120, 180), row("2026-12-08", 999, 180)];
+        let live = row("2026-12-08", 10, 180);
+        let today = d("2026-12-08");
+        let r = build_report(
+            &rows,
+            Some(&live),
+            today,
+            &week_of("2026-12-08", "2026-12-08"),
+        );
+
+        assert_eq!(
+            r.days.len(),
+            2,
+            "Monday and today; the rest has not happened"
+        );
+        let last = r.days.last().expect("today's row");
+        assert!(last.today && last.measured);
+        assert_eq!(last.minutes_used, Some(10), "today is the live tally");
+        assert!(!r.days[0].today);
+        assert_eq!(r.total_mins, 130);
+        assert!(r.includes_today);
+        assert_eq!(r.period, PeriodKind::Week);
+        assert_eq!(
+            [&r.from, &r.to, &r.prev_from, &r.prev_to].map(String::as_str),
+            ["2026-12-07", "2026-12-13", "2026-11-30", "2026-12-06"]
+        );
+    }
+
+    #[test]
+    fn a_period_before_today_ignores_the_live_row() {
+        let live = row("2026-12-08", 10, 180);
+        let today = d("2026-12-08");
+        let r = build_report(
+            &[],
+            Some(&live),
+            today,
+            &week_of("2026-11-30", "2026-12-08"),
+        );
+        assert!(!r.includes_today);
+        assert_eq!(r.days.len(), 7);
+        assert!(r.days.iter().all(|x| x.date != "2026-12-08" && !x.today));
+        assert_eq!(r.total_mins, 0);
+    }
+
+    #[test]
+    fn a_live_row_dated_another_day_is_not_today() {
+        let live = row("2026-12-07", 10, 180);
+        let today = d("2026-12-08");
+        let r = build_report(
+            &[],
+            Some(&live),
+            today,
+            &week_of("2026-12-08", "2026-12-08"),
+        );
+        assert!(
+            r.days.iter().all(|x| !x.measured),
+            "only a live row dated today stands for today"
+        );
+    }
+
+    /// A half-over today would drag the average down every morning.
+    #[test]
+    fn the_average_counts_completed_days_only() {
+        let rows = vec![row("2026-12-07", 120, 180)];
+        let live = row("2026-12-08", 10, 180);
+        let today = d("2026-12-08");
+        let r = build_report(
+            &rows,
+            Some(&live),
+            today,
+            &week_of("2026-12-08", "2026-12-08"),
+        );
+        assert_eq!(r.daily_avg_mins, Some(120));
+        assert_eq!(r.measured_days, 2, "today is measured, only not finished");
+    }
+
+    /// Periods differ in length and the current one may be unfinished, so the totals are not
+    /// comparable; the daily averages are.
+    #[test]
+    fn the_change_compares_daily_averages_not_totals() {
+        let mut rows: Vec<Value> = (23..=29)
+            .map(|n| row(&format!("2026-11-{n}"), 60, 180))
+            .collect();
+        rows.push(row("2026-11-30", 90, 180));
+        rows.push(row("2026-12-01", 90, 180));
+        let live = row("2026-12-02", 5, 180);
+        let today = d("2026-12-02");
+        let r = build_report(
+            &rows,
+            Some(&live),
+            today,
+            &week_of("2026-12-02", "2026-12-02"),
+        );
+        assert_eq!(r.prev_daily_avg_mins, Some(60));
+        assert_eq!(r.daily_avg_mins, Some(90));
+        assert_eq!(r.change_pct, Some(50), "90 a day is half again 60 a day");
+        assert_eq!(r.total_mins, 185);
+    }
+
+    #[test]
+    fn days_after_today_are_not_listed() {
+        let today = d("2026-12-09");
+        let r = build_report(&[], None, today, &week_of("2026-12-09", "2026-12-09"));
+        assert_eq!(r.days.len(), 3, "Monday to Wednesday");
+        assert!(r.days.last().expect("today").today);
+    }
+
+    #[test]
+    fn a_paused_today_is_unmeasured_not_zero() {
+        let today = d("2026-12-08");
+        let day = period(PeriodKind::Day, "2026-12-08", "2026-12-08");
+        let r = build_report(&[], None, today, &day);
+        let only = &r.days[0];
+        assert!(only.today && !only.measured);
+        assert_eq!(only.minutes_used, None);
+        assert_eq!(
+            r.daily_avg_mins, None,
+            "today is not over, so it has no average yet"
+        );
+        assert_eq!(r.change_pct, None);
+    }
+
+    fn with_hours(date: &str, hours: Value) -> Value {
+        serde_json::json!({ "date": date, "minutes_used": 60, "apps": {}, "hours": hours })
+    }
+
+    #[test]
+    fn hours_are_read_only_when_there_are_exactly_24() {
+        let today = d("2026-08-17");
+        let hours_of = |hours: Value| {
+            let rows = [with_hours("2026-08-16", hours)];
+            report_before(&rows, today, 1).days[0].hours.clone()
+        };
+        let mut full = vec![0u64; 24];
+        full[20] = 45;
+        assert_eq!(hours_of(Value::from(full.clone())), Some(full.clone()));
+        assert_eq!(hours_of(Value::from(vec![0u64; 23])), None);
+        assert_eq!(hours_of(Value::from(vec![0u64; 25])), None);
+        let mut garbled: Vec<Value> = full.iter().map(|m| Value::from(*m)).collect();
+        garbled[3] = Value::from("x");
+        assert_eq!(hours_of(Value::from(garbled)), None);
+        let older = report_before(&[row("2026-08-16", 60, 180)], today, 1);
+        assert_eq!(
+            older.days[0].hours, None,
+            "an older row has no hours, not 24 zeroes"
+        );
+    }
+
+    /// Hours are the newest thing a row can know, so a row with them beats a wider one without,
+    /// in whichever order the two logs deliver them.
+    #[test]
+    fn a_row_that_knows_hours_wins_over_one_that_does_not() {
+        let today = d("2026-08-17");
+        let wider = serde_json::json!({
+            "date": "2026-08-16", "minutes_used": 60, "apps": {"a.exe": 5},
+            "focused": {"a.exe": 5, "b.exe": 3}, "groups": {"Games": 5}
+        });
+        let newer = with_hours("2026-08-16", Value::from(vec![2u64; 24]));
+        for rows in [
+            [wider.clone(), newer.clone()],
+            [newer.clone(), wider.clone()],
+        ] {
+            let r = report_before(&rows, today, 1);
+            assert!(r.days[0].hours.is_some(), "the row with hours must win");
+        }
+    }
+
+    #[test]
+    fn every_app_is_listed_up_to_the_cap() {
+        fn many(n: usize) -> serde_json::Map<String, Value> {
+            (0..n)
+                .map(|i| (format!("app{i:03}.exe"), Value::from(i as u64 + 1)))
+                .collect()
+        }
+        let today = d("2026-08-22");
+        let of = |focused: usize, pages: usize| {
+            let rows = [serde_json::json!({
+                "date": "2026-08-21", "minutes_used": 500, "apps": {},
+                "focused": many(focused), "pages": many(pages)
+            })];
+            report_before(&rows, today, 1)
+        };
+        let r = of(30, 30);
+        assert_eq!(r.focus_totals.len(), 30, "every app, not the top 25");
+        assert_eq!(
+            r.page_totals.len(),
+            TOP_OVER_WINDOW,
+            "page titles stay capped"
+        );
+        let r = of(crate::foreground::MAX_APPS + 1, 0);
+        assert_eq!(r.focus_totals.len(), crate::foreground::MAX_APPS);
+        assert_eq!(
+            r.focus_totals.last().map(|a| a.name.as_str()),
+            Some("app001.exe"),
+            "the lightest app is the one the cap drops"
+        );
+    }
+
+    /// The `n` completed days ending yesterday, with the `n` before them as the previous period:
+    /// the window every test below was written against, before reports followed the calendar.
+    fn last_days(today: NaiveDate, n: i64) -> Period {
+        let back = |k: i64| today - chrono::Duration::days(k);
+        Period {
+            kind: PeriodKind::Day,
+            from: back(n),
+            to: back(1),
+            prev_from: back(2 * n),
+            prev_to: back(n + 1),
+        }
+    }
+
     fn row(date: &str, minutes: u64, budget: u32) -> Value {
         serde_json::json!({
             "event": "screentime_daily", "date": date,
@@ -786,8 +1233,16 @@ mod tests {
         })
     }
 
+    /// The report for the `n` completed days before `today`, with no live row. `today` is written
+    /// once, so the window and the clock it is judged by cannot disagree.
+    fn report_before(rows: &[Value], today: NaiveDate, n: i64) -> Report {
+        build_report(rows, None, today, &last_days(today, n))
+    }
+
+    /// The report for 2026-08-19 alone, so "new" means new on that day against every day before
+    /// it.
     fn report_of(rows: &[Value]) -> Report {
-        build_report(rows, d("2026-08-20"), 30)
+        report_before(rows, d("2026-08-20"), 1)
     }
 
     /// The whole point: an app that shows up on the newest day and on no earlier one.
@@ -799,7 +1254,6 @@ mod tests {
             focus_row("2026-08-19", &[("chrome.exe", 30), ("discord.exe", 25)]),
         ];
         let fs = report_of(&rows).first_seen.expect("answerable");
-        assert_eq!(fs.date, "2026-08-19");
         assert_eq!(
             fs.apps.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(),
             vec!["discord.exe"],
@@ -821,9 +1275,6 @@ mod tests {
         assert!(fs.apps.is_empty());
         assert_eq!(fs.count, 0);
         assert_eq!(fs.baseline_days, 1);
-        // The answer is about the newest day carrying evidence, not an older one — otherwise an
-        // empty list could be a stale day's verdict rather than today's.
-        assert_eq!(fs.date, "2026-08-19");
     }
 
     /// With nothing to compare against, *every* app is trivially new — which is not a finding, it
@@ -866,13 +1317,13 @@ mod tests {
             focus_row("2026-08-18", &[("chrome.exe", 50)]),
             focus_row("2026-08-19", &[("roblox.exe", 30)]),
         ];
-        // A 3-day window: 2026-07-01 is far outside it, but still counts as having seen roblox.
-        let narrow = build_report(&rows, d("2026-08-20"), 3)
+        // A one-day period: 2026-07-01 is far outside it, but still counts as having seen roblox.
+        let narrow = report_before(&rows, d("2026-08-20"), 1)
             .first_seen
             .expect("answerable");
         assert!(
             narrow.apps.is_empty(),
-            "roblox.exe was seen in July; a 3-day window must not call it new: {:?}",
+            "roblox.exe was seen in July; a one-day period must not call it new: {:?}",
             narrow.apps
         );
         assert_eq!(narrow.baseline_days, 2);
@@ -959,13 +1410,120 @@ mod tests {
         assert_eq!(fs.apps[0].minutes, (TOP_FIRST_SEEN as u64 + 5) * 10);
     }
 
+    // --- New in the period on screen -----------------------------------------------------------
+
+    /// Ten days of Chrome, then a week in which Fortnite turns up on two days.
+    fn fortnite_history() -> Vec<Value> {
+        let mut rows: Vec<Value> = (20..=29)
+            .map(|n| focus_row(&format!("2026-11-{n}"), &[("chrome.exe", 30)]))
+            .collect();
+        rows.push(focus_row("2026-12-01", &[("chrome.exe", 20)]));
+        rows.push(focus_row(
+            "2026-12-02",
+            &[("chrome.exe", 10), ("fortnite.exe", 40)],
+        ));
+        rows.push(focus_row("2026-12-03", &[("fortnite.exe", 20)]));
+        rows
+    }
+
+    #[test]
+    fn an_app_first_used_inside_the_period_is_new() {
+        let r = build_report(
+            &fortnite_history(),
+            None,
+            d("2026-12-08"),
+            &week_of("2026-11-30", "2026-12-08"),
+        );
+        let fs = r.first_seen.expect("answerable");
+        assert_eq!(
+            fs.apps,
+            [AppMinutes {
+                name: "fortnite.exe".into(),
+                minutes: 60
+            }],
+            "its minutes across the whole period"
+        );
+        assert_eq!(fs.count, 1);
+        assert_eq!(
+            fs.baseline_days, 10,
+            "every day with evidence before the period"
+        );
+    }
+
+    #[test]
+    fn an_app_used_before_the_period_is_not_new() {
+        let r = build_report(
+            &fortnite_history(),
+            None,
+            d("2026-12-08"),
+            &week_of("2026-11-30", "2026-12-08"),
+        );
+        let fs = r.first_seen.expect("answerable");
+        assert!(fs.apps.iter().all(|a| a.name != "chrome.exe"));
+    }
+
+    /// Something first opened this evening is news this evening, not tomorrow.
+    #[test]
+    fn today_counts_toward_what_is_new() {
+        let live = focus_row("2026-12-08", &[("newgame.exe", 15)]);
+        let r = build_report(
+            &fortnite_history(),
+            Some(&live),
+            d("2026-12-08"),
+            &week_of("2026-12-08", "2026-12-08"),
+        );
+        let names: Vec<String> = r
+            .first_seen
+            .expect("answerable")
+            .apps
+            .into_iter()
+            .map(|a| a.name)
+            .collect();
+        assert_eq!(names, ["newgame.exe"]);
+    }
+
+    /// Looking back at an earlier week asks what was new *then*, against what came before it.
+    #[test]
+    fn stepping_back_moves_the_baseline() {
+        let r = build_report(
+            &fortnite_history(),
+            None,
+            d("2026-12-08"),
+            &week_of("2026-11-23", "2026-12-08"),
+        );
+        let fs = r.first_seen.expect("answerable");
+        assert!(fs.apps.is_empty(), "Fortnite came later: {:?}", fs.apps);
+        assert_eq!(fs.baseline_days, 3, "20, 21 and 22 November");
+    }
+
+    #[test]
+    fn no_evidence_before_or_inside_the_period_answers_none() {
+        let today = d("2026-12-08");
+        // Everything is inside the period: nothing to compare against.
+        let only_inside = vec![focus_row("2026-12-01", &[("chrome.exe", 20)])];
+        let week = week_of("2026-11-30", "2026-12-08");
+        assert!(
+            build_report(&only_inside, None, today, &week)
+                .first_seen
+                .is_none()
+        );
+        // A history, and a period nobody was watching.
+        let later = week_of("2026-12-08", "2026-12-08");
+        assert!(
+            build_report(&fortnite_history(), None, today, &later)
+                .first_seen
+                .is_none()
+        );
+    }
+
     /// The oldest day held is a fact about the *store*, not about the window, so narrowing the
     /// range must not move it. That is the whole point: it answers "how far back can this tool
     /// see", which a parent cannot otherwise find out, because rotation deletes without saying so.
     ///
     /// Pinned against the window deliberately. Deriving it from `day_rows` instead would compile,
-    /// pass a single-window test, and then report a different history horizon for each of the
-    /// 7 / 30 / 90 buttons — a number that changes when you ask differently is worse than none.
+    /// pass a single-window test, and then report a different history horizon for each day, week
+    /// and month the parent steps to — a number that changes when you ask differently is worse
+    /// than none.
     #[test]
     fn the_oldest_day_held_does_not_move_when_the_window_narrows() {
         let rows = vec![
@@ -973,8 +1531,8 @@ mod tests {
             row("2026-08-14", 120, 180),
             row("2026-08-16", 90, 180),
         ];
-        let wide = build_report(&rows, d("2026-08-17"), 90);
-        let narrow = build_report(&rows, d("2026-08-17"), 3);
+        let wide = report_before(&rows, d("2026-08-17"), 90);
+        let narrow = report_before(&rows, d("2026-08-17"), 3);
 
         assert_eq!(wide.history_from.as_deref(), Some("2026-07-01"));
         assert_eq!(
@@ -1020,7 +1578,7 @@ mod tests {
     /// rest of this file follows: absent is not zero, and here it is not "today" either.
     #[test]
     fn an_empty_history_names_no_oldest_day() {
-        let r = build_report(&[], d("2026-08-17"), 30);
+        let r = report_before(&[], d("2026-08-17"), 30);
         assert_eq!(r.history_from, None);
     }
 
@@ -1033,7 +1591,7 @@ mod tests {
             row("2026-08-16", 120, 180),
             row("2026-08-14", 0, 180), // measured zero — still measured
         ];
-        let r = build_report(&rows, d("2026-08-17"), 4);
+        let r = report_before(&rows, d("2026-08-17"), 4);
         assert_eq!(
             r.days.len(),
             4,
@@ -1055,7 +1613,7 @@ mod tests {
     fn a_gap_is_null_and_a_real_zero_is_zero() {
         // Window is the 3 completed days before 2026-08-17: 14th, 15th, 16th.
         let rows = vec![row("2026-08-14", 120, 180), row("2026-08-16", 0, 180)];
-        let r = build_report(&rows, d("2026-08-17"), 3);
+        let r = report_before(&rows, d("2026-08-17"), 3);
 
         assert_eq!(r.days.len(), 3);
         assert_eq!(r.days[0].date, "2026-08-14");
@@ -1087,7 +1645,7 @@ mod tests {
             "apps": {"roblox.exe": 60},
             "focused": {"roblox.exe": 40},
         });
-        let r = build_report(&[row], d("2026-08-17"), 1);
+        let r = report_before(&[row], d("2026-08-17"), 1);
 
         assert_eq!(r.days[0].apps[0].minutes, 60, "60 minutes with it open");
         assert_eq!(
@@ -1104,7 +1662,7 @@ mod tests {
     #[test]
     fn a_row_predating_foreground_tracking_claims_no_focus_data() {
         let legacy = row("2026-08-16", 90, 180);
-        let r = build_report(&[legacy], d("2026-08-17"), 1);
+        let r = report_before(&[legacy], d("2026-08-17"), 1);
 
         assert!(
             r.days[0].focused.is_empty(),
@@ -1126,13 +1684,13 @@ mod tests {
             "minutes_used": 90, "apps": {"chrome.exe": 60},
             "pages": {"Roblox": 45, "Homework": 10},
         });
-        let r = build_report(&[with_pages], d("2026-08-17"), 1);
+        let r = report_before(&[with_pages], d("2026-08-17"), 1);
         assert_eq!(r.days[0].pages.len(), 2);
         assert_eq!(r.days[0].pages[0].name, "Roblox", "heaviest page first");
         assert_eq!(r.days[0].pages[0].minutes, 45);
 
         let legacy = row("2026-08-16", 90, 180);
-        let r = build_report(&[legacy], d("2026-08-17"), 1);
+        let r = report_before(&[legacy], d("2026-08-17"), 1);
         assert!(r.days[0].pages.is_empty(), "absent is unknown, not zero");
     }
 
@@ -1148,7 +1706,7 @@ mod tests {
             "pages": {"Homework": 10, "Roblox": 45},
             "groups": {"Chat": 5, "Games": 40},
         });
-        let r = build_report(&[day], d("2026-08-17"), 1);
+        let r = report_before(&[day], d("2026-08-17"), 1);
         let names = |v: &[AppMinutes]| v.iter().map(|a| a.name.clone()).collect::<Vec<_>>();
         let day = &r.days[0];
         assert_eq!(names(&day.apps), ["roblox.exe", "discord.exe"]);
@@ -1160,7 +1718,7 @@ mod tests {
     #[test]
     fn today_is_excluded_because_its_rollup_has_not_run() {
         let rows = vec![row("2026-08-17", 999, 180), row("2026-08-16", 60, 180)];
-        let r = build_report(&rows, d("2026-08-17"), 2);
+        let r = report_before(&rows, d("2026-08-17"), 2);
         assert!(
             r.days.iter().all(|x| x.date != "2026-08-17"),
             "today must never appear; its row cannot exist yet"
@@ -1172,7 +1730,7 @@ mod tests {
     fn future_dated_rows_are_ignored() {
         // A clock pushed forward then back can leave a row dated ahead of today.
         let rows = vec![row("2027-01-01", 500, 180), row("2026-08-16", 30, 180)];
-        let r = build_report(&rows, d("2026-08-17"), 2);
+        let r = report_before(&rows, d("2026-08-17"), 2);
         assert_eq!(
             r.total_mins, 30,
             "a future-dated row must not inflate the total"
@@ -1187,7 +1745,7 @@ mod tests {
             "event": "screentime_daily", "date": "2026-08-16",
             "minutes_used": 90, "budget": 180, "apps": {"game.exe": 45}
         });
-        let r = build_report(&[plain, rich], d("2026-08-17"), 1);
+        let r = report_before(&[plain, rich], d("2026-08-17"), 1);
 
         assert_eq!(r.days.len(), 1);
         assert_eq!(r.total_mins, 90, "a duplicated day must be counted once");
@@ -1209,7 +1767,7 @@ mod tests {
             "minutes_used": 90, "budget": 180, "apps": {"game.exe": 45}
         });
         let plain = row("2026-08-16", 90, 180);
-        let r = build_report(&[rich, plain], d("2026-08-17"), 1);
+        let r = report_before(&[rich, plain], d("2026-08-17"), 1);
 
         assert_eq!(r.total_mins, 90, "a duplicated day must be counted once");
         assert_eq!(
@@ -1238,7 +1796,7 @@ mod tests {
         });
 
         // Legacy first, so it is the incumbent when the richer row arrives.
-        let r = build_report(&[legacy, with_focus], d("2026-08-17"), 1);
+        let r = report_before(&[legacy, with_focus], d("2026-08-17"), 1);
 
         assert_eq!(r.total_mins, 90, "still counted once");
         assert_eq!(
@@ -1271,7 +1829,7 @@ mod tests {
             "pages": {"Roblox": 20},
         });
 
-        let r = build_report(&[legacy, modern], d("2026-08-17"), 1);
+        let r = report_before(&[legacy, modern], d("2026-08-17"), 1);
 
         assert_eq!(
             r.days[0].focused.len(),
@@ -1286,8 +1844,8 @@ mod tests {
         let sorted = vec![row("2026-08-14", 10, 180), row("2026-08-15", 20, 180)];
         let jumbled = vec![row("2026-08-15", 20, 180), row("2026-08-14", 10, 180)];
         assert_eq!(
-            build_report(&sorted, d("2026-08-16"), 2).days,
-            build_report(&jumbled, d("2026-08-16"), 2).days
+            report_before(&sorted, d("2026-08-16"), 2).days,
+            report_before(&jumbled, d("2026-08-16"), 2).days
         );
     }
 
@@ -1300,7 +1858,7 @@ mod tests {
             serde_json::json!({ "date": "2026-08-21", "minutes_used": 90,
                                 "apps": {}, "groups": { "Games": 45 } }),
         ];
-        let r = build_report(&rows, d("2026-08-22"), 30);
+        let r = report_before(&rows, d("2026-08-22"), 30);
 
         assert_eq!(r.group_totals[0].name, "Games");
         assert_eq!(r.group_totals[0].minutes, 105);
@@ -1315,7 +1873,7 @@ mod tests {
             serde_json::json!({ "date": "2026-08-21", "minutes_used": 90,
                                             "apps": { "roblox.exe": 90 } }),
         ];
-        let r = build_report(&rows, d("2026-08-22"), 30);
+        let r = report_before(&rows, d("2026-08-22"), 30);
 
         assert!(
             r.days.iter().any(|x| x.measured),
@@ -1343,7 +1901,7 @@ mod tests {
             serde_json::json!({ "date": "2026-08-21", "minutes_used": 90,
                                 "apps": { "a.exe": 10 }, "groups": { "Games": 40 } }),
         ];
-        let r = build_report(&rows, d("2026-08-22"), 30);
+        let r = report_before(&rows, d("2026-08-22"), 30);
 
         assert_eq!(r.group_totals.len(), 1, "the group-aware row must win");
         assert_eq!(r.group_totals[0].name, "Games");
@@ -1376,7 +1934,7 @@ mod tests {
 
         assert_eq!(
             parsed.detail(),
-            (true, true, 10),
+            (false, true, true, 10),
             "four apps, three focused, two pages and one group are ten entries"
         );
     }
@@ -1390,7 +1948,7 @@ mod tests {
             serde_json::json!({ "date": "2026-08-21", "minutes_used": 60,
                     "apps": { "roblox.exe": 30, "notepad.exe": 5 } }),
         ];
-        let r = build_report(&rows, d("2026-08-22"), 30);
+        let r = report_before(&rows, d("2026-08-22"), 30);
 
         let names: Vec<&str> = r.app_totals.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, vec!["roblox.exe", "chrome.exe", "notepad.exe"]);
@@ -1456,7 +2014,7 @@ mod tests {
                     "focused": { "chrome.exe": 15 },
                     "pages": { "Roblox": 20, "Homework": 5 } }),
         ];
-        let r = build_report(&rows, d("2026-08-22"), 30);
+        let r = report_before(&rows, d("2026-08-22"), 30);
 
         assert_eq!(r.app_totals[0].minutes, 120, "running time");
         assert_eq!(
@@ -1478,7 +2036,7 @@ mod tests {
             serde_json::json!({ "date": "2026-08-21", "minutes_used": 90,
                                 "apps": { "roblox.exe": 90 } }),
         ];
-        let r = build_report(&rows, d("2026-08-22"), 30);
+        let r = report_before(&rows, d("2026-08-22"), 30);
 
         assert_eq!(r.days.len(), 30, "the window is still thirty days");
         assert_eq!(r.measured_days, 1);
@@ -1498,7 +2056,7 @@ mod tests {
         }
         let rows =
             vec![serde_json::json!({ "date": "2026-08-21", "minutes_used": 500, "apps": apps })];
-        let r = build_report(&rows, d("2026-08-22"), 30);
+        let r = report_before(&rows, d("2026-08-22"), 30);
 
         assert_eq!(r.app_totals.len(), TOP_OVER_WINDOW);
         assert_eq!(
@@ -1511,7 +2069,7 @@ mod tests {
     /// A window with no completed days at all still produces a well-formed report.
     #[test]
     fn totals_are_empty_rather_than_absent_when_nothing_was_recorded() {
-        let r = build_report(&[], d("2026-08-22"), 30);
+        let r = report_before(&[], d("2026-08-22"), 30);
         assert!(r.app_totals.is_empty());
         assert!(r.focus_totals.is_empty());
         assert!(r.page_totals.is_empty());
@@ -1521,13 +2079,13 @@ mod tests {
     fn change_pct_is_null_without_a_baseline_not_zero() {
         // Only the current window has data; the previous window is empty.
         let rows = vec![row("2026-08-16", 100, 180)];
-        let r = build_report(&rows, d("2026-08-17"), 1);
+        let r = report_before(&rows, d("2026-08-17"), 1);
         assert_eq!(
             r.change_pct, None,
             "an absent comparison must not render as 'no change'"
         );
         assert_eq!(
-            r.prev_total_mins, None,
+            r.prev_daily_avg_mins, None,
             "a previous window with no measured day has no total, not a total of zero"
         );
     }
@@ -1536,8 +2094,8 @@ mod tests {
     fn change_pct_compares_against_the_preceding_window() {
         // days=1: current window is the 16th, previous window is the 15th.
         let rows = vec![row("2026-08-16", 150, 180), row("2026-08-15", 100, 180)];
-        let r = build_report(&rows, d("2026-08-17"), 1);
-        assert_eq!(r.prev_total_mins, Some(100));
+        let r = report_before(&rows, d("2026-08-17"), 1);
+        assert_eq!(r.prev_daily_avg_mins, Some(100));
         assert_eq!(r.change_pct, Some(50));
     }
 
@@ -1547,8 +2105,8 @@ mod tests {
         // (also measured, also 0 minutes). A fully-measured week of nothing followed by another
         // fully-measured week of nothing is a real 0% change, not an absent comparison.
         let rows = vec![row("2026-08-16", 0, 180), row("2026-08-15", 0, 180)];
-        let r = build_report(&rows, d("2026-08-17"), 1);
-        assert_eq!(r.prev_total_mins, Some(0));
+        let r = report_before(&rows, d("2026-08-17"), 1);
+        assert_eq!(r.prev_daily_avg_mins, Some(0));
         assert_eq!(r.change_pct, Some(0));
     }
 
@@ -1558,8 +2116,8 @@ mod tests {
         // Percentage change from a zero baseline is mathematically undefined, so this must stay
         // None — never a synthesized number, and never a divide-by-zero.
         let rows = vec![row("2026-08-16", 50, 180), row("2026-08-15", 0, 180)];
-        let r = build_report(&rows, d("2026-08-17"), 1);
-        assert_eq!(r.prev_total_mins, Some(0));
+        let r = report_before(&rows, d("2026-08-17"), 1);
+        assert_eq!(r.prev_daily_avg_mins, Some(0));
         assert_eq!(r.change_pct, None);
     }
 
@@ -1570,7 +2128,7 @@ mod tests {
             "event": "screentime_daily", "date": "2026-08-15",
             "minutes_used": 500, "budget": 0, "apps": {}
         });
-        let r = build_report(&[over, unlimited], d("2026-08-17"), 2);
+        let r = report_before(&[over, unlimited], d("2026-08-17"), 2);
         assert!(
             !r.days[0].over_budget,
             "budget 0 means no limit, so never over"
@@ -1583,7 +2141,7 @@ mod tests {
         let junk = serde_json::json!({ "event": "screentime_daily", "date": "not-a-date" });
         let missing = serde_json::json!({ "event": "screentime_daily" });
         let good = row("2026-08-16", 42, 180);
-        let r = build_report(&[junk, missing, good], d("2026-08-17"), 1);
+        let r = report_before(&[junk, missing, good], d("2026-08-17"), 1);
         assert_eq!(r.total_mins, 42);
     }
 
@@ -1614,7 +2172,7 @@ mod tests {
         );
 
         let rows = history_rows(&st, &us);
-        let r = build_report(&rows, d("2026-08-17"), 3);
+        let r = report_before(&rows, d("2026-08-17"), 3);
 
         assert_eq!(
             r.measured_days, 2,
@@ -1658,7 +2216,7 @@ mod tests {
         let us = crate::usage::UsageLog::new(us_path.clone());
 
         let rows = history_rows(&st, &us);
-        let r = build_report(&rows, d("2026-08-17"), 2);
+        let r = report_before(&rows, d("2026-08-17"), 2);
 
         assert_eq!(
             r.measured_days, 2,
@@ -1697,7 +2255,7 @@ mod tests {
 
         // The rollup is in a different file, so flooding one cannot evict the other.
         let rows = history_rows(&st, &us);
-        let r = build_report(&rows, d("2026-08-17"), 1);
+        let r = report_before(&rows, d("2026-08-17"), 1);
         assert_eq!(
             r.measured_days, 1,
             "flooding the usage log must not cost us a day of screen-time history"
@@ -1714,7 +2272,7 @@ mod tests {
     /// budget.
     #[test]
     fn a_day_that_used_exactly_its_limit_is_not_over_it() {
-        let r = build_report(
+        let r = report_before(
             &[row("2026-08-15", 181, 180), row("2026-08-16", 180, 180)],
             d("2026-08-17"),
             2,
@@ -1760,7 +2318,7 @@ mod tests {
             "apps": {"chrome.exe": 60},
             "pages": {"Homework - Google Docs": 20},
         });
-        let r = build_report(&[legacy, pages_only], d("2026-08-17"), 1);
+        let r = report_before(&[legacy, pages_only], d("2026-08-17"), 1);
         assert_eq!(
             r.days[0].pages.len(),
             1,

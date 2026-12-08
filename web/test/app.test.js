@@ -333,89 +333,6 @@ test("logging out forgets today's figures, not just the session", async () => {
   );
 });
 
-// --- stBarPct --------------------------------------------------------------
-//
-// The chart's heights, including the 3% floor that app.js documents at length and tells you not
-// to "correct" to zero. A measured-zero day is a real observation and needs a mark you can hover;
-// at height 0 it renders no area and its tooltip becomes unreachable. That is a behaviour a
-// future tidy-up would plausibly undo, so it is pinned here rather than only described.
-
-const days = (...mins) => ({ screentime: { days: mins.map((m) => ({ minutes_used: m })) } });
-
-test("stBarPct keeps a measured-zero day visible and distinct", () => {
-  const app = withState(days(0, 60));
-  assert.equal(app.stBarPct({ minutes_used: 0 }), 3, "measured zero gets a visible floor");
-  assert.notEqual(
-    app.stBarPct({ minutes_used: 0 }),
-    app.stBarPct({ minutes_used: null }),
-    "a measured zero must not look like a day that was never measured",
-  );
-});
-
-test("stBarPct fills the column for a day that was never measured", () => {
-  assert.equal(withState(days(30)).stBarPct({ minutes_used: null }), 100, "the hatch fills it");
-});
-
-test("stBarPct scales against the tallest measured day", () => {
-  const app = withState(days(0, 50, 100));
-  assert.equal(app.stBarPct({ minutes_used: 100 }), 100, "the peak is full height");
-  assert.equal(app.stBarPct({ minutes_used: 50 }), 50, "half the peak is half height");
-});
-
-test("stBarPct never returns a height too small to see or hover", () => {
-  // One enormous day would otherwise round every small day to 0%.
-  const app = withState(days(1, 100_000));
-  assert.ok(app.stBarPct({ minutes_used: 1 }) >= 4, "a small non-zero day stays visible");
-});
-
-test("stBarPct survives a period with no measured days at all", () => {
-  // `Math.max(1, ...)` is what stops a division by zero here; a fresh install is exactly this.
-  const app = withState({ screentime: { days: [{ minutes_used: null }, { minutes_used: null }] } });
-  assert.equal(app.stBarPct({ minutes_used: null }), 100);
-  assert.ok(Number.isFinite(app.stBarPct({ minutes_used: 5 })), "no NaN or Infinity");
-});
-
-// --- stDayLabel / stBarTitle ----------------------------------------------
-//
-// One phrasing shared by the chart tooltip and the day-by-day table. They each formatted it
-// themselves once and had already drifted apart in the same commit, which is why it was hoisted.
-
-test("stDayLabel says what was used, against what budget, and whether it went over", () => {
-  const app = loadApp();
-  assert.equal(app.stDayLabel({ minutes_used: 90, budget: 60, over_budget: true }), "90 of 60 min (over budget)");
-  assert.equal(app.stDayLabel({ minutes_used: 30, budget: 60, over_budget: false }), "30 of 60 min");
-  assert.equal(app.stDayLabel({ minutes_used: 30, budget: null, over_budget: false }), "30 min", "no budget set");
-  assert.equal(app.stDayLabel({ minutes_used: null }), "not measured");
-});
-
-test("stBarTitle explains an unmeasured day rather than showing a blank", () => {
-  const app = loadApp();
-  const title = app.stBarTitle({ date: "2026-08-01", minutes_used: null });
-  assert.match(title, /2026-08-01/, "names the day");
-  assert.match(title, /not measured/, "says why there is no figure");
-  assert.equal(
-    app.stBarTitle({ date: "2026-08-02", minutes_used: 30, budget: 60, over_budget: false }),
-    "2026-08-02: 30 of 60 min",
-    "a measured day reuses stDayLabel verbatim",
-  );
-});
-
-// --- stBarClass ------------------------------------------------------------
-//
-// These class names exist nowhere else in the project: Tailwind finds them by scanning this file,
-// which is why `@source` includes *.js. A rename here with no CSS rebuild renders unstyled bars.
-
-test("stBarClass distinguishes the three states the legend promises", () => {
-  const app = loadApp();
-  assert.equal(app.stBarClass({ minutes_used: null }), "st-nodata");
-  // `bg-error st-over`, not `bg-error`: the colour alone measured 1.22 against `bg-primary` in this
-  // theme, so over budget carries a texture too. See the accessibility tests at the end of
-  // this file — this assertion is the exact-string half, those are the property half.
-  assert.equal(app.stBarClass({ minutes_used: 90, over_budget: true }), "bg-error st-over");
-  assert.equal(app.stBarClass({ minutes_used: 30, over_budget: false }), "bg-primary");
-  assert.equal(app.stBarClass({ minutes_used: 0, over_budget: false }), "bg-primary", "measured zero is measured");
-});
-
 // --- anyRulesSet -----------------------------------------------------------
 //
 // Drives the "no limits are set" empty state. A false positive here tells a parent limits are in
@@ -578,28 +495,6 @@ test("fmtBytes scales units and shows a dash for nothing", () => {
   assert.equal(app.fmtBytes(5 * 1024 ** 3), "5.0 GB", "stops at GB");
 });
 
-// The rule `stDayFor` falls back on when no day is pinned, stated once. Worth its own test
-// separate from stDayFor's, because a change to it — days no longer sorted oldest-first, or
-// "carries data" becoming a flag rather than a non-empty list — breaks every panel at once,
-// and a failure here says which of the two halves moved.
-test("stRecentDayWith returns the newest day whose named list has entries", () => {
-  const app = withState({
-    screentime: {
-      days: [
-        { date: "2026-08-12", apps: [{ name: "a.exe", minutes: 1 }] },
-        { date: "2026-08-13", apps: [{ name: "b.exe", minutes: 2 }] },
-        { date: "2026-08-14", apps: [] },
-      ],
-    },
-  });
-
-  // Two days carry data, so this pins the *pick* as well as the filter. With only one day left
-  // after filtering, `days[0]` and `days[days.length - 1]` are the same element and reversing the
-  // order is invisible — which is what this fixture used to be, and it passed either way.
-  assert.equal(app.stRecentDayWith("apps").date, "2026-08-13", "newest with data, not newest");
-  assert.equal(app.stRecentDayWith("focused"), null, "a key no day carries is absent, not empty");
-});
-
 // --- More-time requests: three states, not two -------------------------------------------------
 //
 // The card and its badge were both gated on `timeRequests.length > 0`, so a failed fetch left the
@@ -673,8 +568,9 @@ test("resetSessionData clears every field holding fetched data", () => {
   a.usage = [{ event: "lock" }];
   a.codes = [{ code: "AAAA1111" }];
   a.routines = ["Homework"];
+  a.actShowAll = true;
   a.screentime = { days: [{ date: "2026-08-24" }], total_mins: 400, measured_days: 1,
-                   daily_avg_mins: 400, prev_total_mins: 300, change_pct: 33 };
+                   daily_avg_mins: 400, prev_daily_avg_mins: 300, change_pct: 33 };
 
   a.resetSessionData();
 
@@ -691,6 +587,7 @@ test("resetSessionData clears every field holding fetched data", () => {
   assert.equal(a.usage.length, 0);
   assert.equal(a.codes.length, 0);
   assert.equal(a.routines.length, 0);
+  assert.equal(a.actShowAll, false);
   assert.equal(a.screentime.days.length, 0);
   assert.equal(a.screentime.total_mins, 0);
   assert.equal(a.screentime.daily_avg_mins, null);
@@ -770,90 +667,705 @@ test("every weekday has a two-character caption and a full accessible name", () 
   }
 });
 
-// --- Report window and day selection ------------------------------------------------------------
+// --- Activity: the Day / Week / Month card ------------------------------------------------------
+//
+// What the parent came for: which apps, how long, for a day, a week or a month. The report is the
+// server's; what is tested here is how the card reads it — which request it sends, how a bar is
+// split, what an absent figure looks like, and what each label claims.
 
-const REPORT = {
-  days: [
-    { date: "2026-08-20", measured: true, minutes_used: 100, apps: [{ name: "a.exe", minutes: 10 }], focused: [], pages: [] },
-    { date: "2026-08-21", measured: true, minutes_used: 50, apps: [], focused: [{ name: "b.exe", minutes: 5 }], pages: [] },
-    { date: "2026-08-22", measured: false, minutes_used: null, apps: [], focused: [], pages: [] },
-  ],
-  total_mins: 150, measured_days: 2, daily_avg_mins: 75, prev_total_mins: null, change_pct: null,
+// Arrays made inside the `vm` realm fail `deepStrictEqual` against literals made here, so compare
+// their JSON. See the note in the `resetSessionData` test.
+const plain = (x) => JSON.parse(JSON.stringify(x));
+
+const fa = (name, minutes) => ({ name, minutes });
+
+// One row of the report, measured unless `minutes_used` is null.
+const actDay = (date, minutes_used, focused = [], extra = {}) => ({
+  date, measured: minutes_used != null, minutes_used, budget: null, over_budget: false,
+  apps: [], focused, pages: [], groups: [], hours: null, today: false, ...extra,
+});
+
+// A week before today, as the server sends it.
+const WEEK = {
+  period: "week", from: "2026-11-30", to: "2026-12-06",
+  prev_from: "2026-11-23", prev_to: "2026-11-29", includes_today: false,
+  days: [], total_mins: 0, measured_days: 0, daily_avg_mins: null, prev_daily_avg_mins: null,
+  change_pct: null, app_totals: [], focus_totals: [], page_totals: [], group_totals: [],
+  first_seen: null, history_from: null,
 };
 
-test("with nothing pinned each panel still picks its own newest day with data", () => {
-  const a = loadApp();
-  a.screentime = REPORT;
-  assert.equal(a.stDayFor("apps").date, "2026-08-20", "only the 20th has apps");
-  assert.equal(a.stDayFor("focused").date, "2026-08-21", "only the 21st has focus");
-  assert.equal(a.stDayFor("pages"), null, "no day has browser time");
-});
-
-test("pinning a day overrides all three panels, including the ones with nothing", () => {
-  const a = loadApp();
-  a.screentime = REPORT;
-  a.toggleStDay("2026-08-21");
-
-  assert.equal(a.stDayFor("apps").date, "2026-08-21", "a pin must win over each panel's own choice");
-  assert.equal(a.stDayFor("focused").date, "2026-08-21");
-  assert.equal(a.stDayFor("pages").date, "2026-08-21");
-  assert.equal(a.stDayHas("apps"), false, "the 21st has no apps, and must say so");
-  assert.equal(a.stDayHas("focused"), true);
-});
-
-test("choosing the pinned day again releases it", () => {
-  const a = loadApp();
-  a.screentime = REPORT;
-  a.toggleStDay("2026-08-21");
-  a.toggleStDay("2026-08-21");
-  assert.equal(a.stPinned, null);
-  assert.equal(a.stDayFor("apps").date, "2026-08-20", "back to each panel's own newest");
-});
-
-test("pinning an unmeasured day is allowed and reports nothing rather than hiding", () => {
-  const a = loadApp();
-  a.screentime = REPORT;
-  a.toggleStDay("2026-08-22");
-  assert.ok(a.stDayFor("apps"), "the panel stays on screen so the heading can name the day");
-  assert.equal(a.stDayHas("apps"), false);
-});
-
-test("the heading only claims 'most recent with data' when that is why the day was chosen", () => {
-  const a = loadApp();
-  a.screentime = REPORT;
-
-  assert.match(a.stHeading("apps"), /most recent day with data \(2026-08-20\)/);
-  a.toggleStDay("2026-08-21");
-  assert.equal(a.stHeading("apps"), "Apps running — 2026-08-21");
-  assert.ok(
-    !a.stHeading("apps").includes("most recent"),
-    "a pinned day is not 'the most recent with data' and must not say so",
-  );
-});
-
-test("changing the window drops a pin that may not exist in it", () => {
-  const a = loadApp({ fetch: async () => ({ ok: true, status: 200, json: async () => REPORT }) });
-  a.screentime = REPORT;
-  a.toggleStDay("2026-08-21");
-  a.setStDays(7);
-  assert.equal(a.stDays, 7);
-  assert.equal(a.stPinned, null, "a pinned date off the end of the new window names nothing");
-});
-
-test("the report request carries the chosen window", async () => {
+// A component whose `fetch` answers `report` and records every URL it was asked for.
+function actWithFetch(report = WEEK, globals = {}) {
   const seen = [];
   const a = loadApp({
     fetch: async (url) => {
       seen.push(url);
-      return { ok: true, status: 200, json: async () => REPORT };
+      return { ok: true, status: 200, json: async () => report };
+    },
+    ...globals,
+  });
+  return { a, seen };
+}
+
+function fakeStorage() {
+  const store = {};
+  return {
+    store,
+    localStorage: {
+      getItem: (k) => (k in store ? store[k] : null),
+      setItem: (k, v) => { store[k] = String(v); },
+      removeItem: (k) => { delete store[k]; },
+    },
+  };
+}
+
+test("the activity request names the period and the date", async () => {
+  const { a, seen } = actWithFetch();
+  await a.loadScreentime();
+  assert.equal(seen[0], "/api/screentime?period=day", "the first visit opens on today");
+
+  await a.setActPeriod("week");
+  assert.equal(seen[1], "/api/screentime?period=week", "today's week sends no date");
+
+  await a.actBack();
+  assert.equal(seen[2], "/api/screentime?period=week&date=2026-11-23", "back to the week before");
+
+  await a.actGoToday();
+  assert.equal(seen[3], "/api/screentime?period=week", "Today drops the date again");
+});
+
+test("stepping forward stops at the period that holds today", async () => {
+  const { a, seen } = actWithFetch();
+  a.screentime = { ...WEEK, includes_today: true };
+  assert.equal(await a.actForward(), false, "there is no next period yet");
+  assert.equal(seen.length, 0);
+
+  a.screentime = { ...WEEK, includes_today: false };
+  await a.actForward();
+  assert.equal(seen[0], "/api/screentime?period=day&date=2026-12-07", "the day after the period ends");
+
+  // The step is calendar arithmetic, so it has to cross a month end and a leap day correctly.
+  a.screentime = { ...WEEK, to: "2026-02-28" };
+  await a.actForward();
+  assert.equal(seen[1], "/api/screentime?period=day&date=2026-03-01");
+  a.screentime = { ...WEEK, to: "2028-02-28" };
+  await a.actForward();
+  assert.equal(seen[2], "/api/screentime?period=day&date=2028-02-29");
+});
+
+test("the chosen tab is remembered, and an unknown stored value falls back to day", async () => {
+  const { store, localStorage } = fakeStorage();
+  store["nw-activity"] = "month";
+  assert.equal(loadApp({ localStorage }).actPeriod, "month");
+  store["nw-activity"] = "year";
+  assert.equal(loadApp({ localStorage }).actPeriod, "day", "an unrecognised tab is not a tab");
+  assert.equal(loadApp().actPeriod, "day", "storage that is not there at all");
+
+  delete store["nw-activity"];
+  const { a } = actWithFetch(WEEK, { localStorage });
+  await a.setActPeriod("week");
+  assert.equal(store["nw-activity"], "week");
+  await a.setActPeriod("year");
+  assert.equal(a.actPeriod, "week", "a tab that does not exist is ignored");
+  assert.equal(store["nw-activity"], "week");
+});
+
+test("a bar is split into the top apps and the rest", () => {
+  const a = loadApp();
+  a.screentime = {
+    ...WEEK,
+    focus_totals: [fa("roblox.exe", 500), fa("chrome.exe", 300), fa("discord.exe", 50),
+                   fa("minecraft.exe", 40), fa("notepad.exe", 30)],
+  };
+  const d = actDay("2026-12-01", 100, [fa("roblox.exe", 50), fa("chrome.exe", 30),
+    fa("discord.exe", 5), fa("minecraft.exe", 5), fa("notepad.exe", 5)]);
+  const segs = plain(a.actSegments(d));
+
+  assert.deepEqual(segs.map((s) => s.name), ["roblox.exe", "chrome.exe", "discord.exe", "minecraft.exe", null]);
+  assert.deepEqual(segs.map((s) => s.pct), [50, 30, 5, 5, 10],
+    "Other is the fifth app and the time no app was in front");
+  assert.deepEqual(segs.map((s) => s.cls), ["act-c1", "act-c2", "act-c3", "act-c4", "act-other"]);
+  assert.deepEqual(plain(a.actTopApps), ["roblox.exe", "chrome.exe", "discord.exe", "minecraft.exe"]);
+});
+
+test("on-screen time above the day's total is scaled to fit", () => {
+  const a = loadApp();
+  a.screentime = { ...WEEK, focus_totals: [fa("a.exe", 80), fa("b.exe", 40)] };
+  const segs = plain(a.actSegments(actDay("2026-12-01", 60, [fa("a.exe", 80), fa("b.exe", 40)])));
+  assert.ok(Math.abs(segs[0].pct - 2 * segs[1].pct) < 1e-9, "the apps keep their proportion");
+  assert.ok(Math.abs(segs[0].pct + segs[1].pct - 100) < 1e-9, "and fill the bar exactly");
+  assert.equal(segs[2].name, null);
+  assert.equal(segs[2].pct, 0, "nothing is left over for Other");
+});
+
+test("a day with no on-screen figures is one neutral bar, labelled so", () => {
+  const a = loadApp();
+  a.screentime = { ...WEEK, focus_totals: [fa("a.exe", 80)] };
+  const blind = actDay("2026-12-02", 30, []);
+  assert.equal(a.actBarClass(blind), "act-nofocus");
+  assert.equal(plain(a.actSegments(blind)).length, 0, "no segment may claim an app nobody saw");
+  assert.match(a.actBarLabel(blind), /wasn't recorded/);
+
+  // The threshold is the server's five minutes (`FOCUS_EVIDENCE_SECS`), from both sides.
+  assert.equal(a.actBarClass(actDay("2026-12-02", 5, [])), "act-nofocus", "five minutes is enough to expect figures");
+  assert.notEqual(a.actBarClass(actDay("2026-12-02", 4, [])), "act-nofocus", "four minutes is not");
+  assert.notEqual(a.actBarClass(actDay("2026-12-02", 30, [fa("a.exe", 30)])), "act-nofocus");
+});
+
+test("an unmeasured day is hatched, never a zero", () => {
+  const a = loadApp();
+  a.screentime = { ...WEEK, days: [actDay("2026-12-01", 60), actDay("2026-12-02", null), actDay("2026-12-03", 0)] };
+  const [, off, zero] = a.screentime.days;
+  assert.equal(a.actBarClass(off), "st-nodata");
+  assert.equal(a.actBarPct(off), 100, "the hatch fills the column");
+  assert.equal(plain(a.actSegments(off)).length, 0);
+  assert.match(a.actBarLabel(off), /not measured/);
+
+  assert.notEqual(a.actBarClass(zero), "st-nodata", "a measured zero is a measurement");
+  assert.equal(a.actBarPct(zero), 3, "and keeps a mark you can point at");
+  assert.equal(a.actBarPct(a.screentime.days[0]), 100, "the heaviest day is full height");
+});
+
+test("the limit line sits at the budget's height, and only when there is one", () => {
+  const a = loadApp();
+  a.screentime = {
+    ...WEEK,
+    days: [actDay("2026-12-01", 120, [], { budget: 60, over_budget: true }),
+           actDay("2026-12-02", 30, [], { budget: 0 }), actDay("2026-12-03", 30)],
+  };
+  const [over, zero, none] = a.screentime.days;
+  assert.equal(a.actBudgetPct(over), 50);
+  assert.equal(a.actBudgetPct(zero), null, "a zero budget draws no line");
+  assert.equal(a.actBudgetPct(none), null);
+  assert.match(a.actBarLabel(over), /over the limit/);
+  assert.doesNotMatch(a.actBarLabel(none), /over the limit/);
+
+  // A limit above every bar still has to land inside the chart.
+  a.screentime.days = [actDay("2026-12-01", 120, [], { budget: 240 })];
+  assert.equal(a.actBudgetPct(a.screentime.days[0]), 100);
+  assert.equal(a.actBarPct(a.screentime.days[0]), 50, "the bars make room for the line");
+});
+
+test("choosing an app shows that app alone, day by day", () => {
+  const a = loadApp();
+  a.screentime = {
+    ...WEEK,
+    focus_totals: [fa("roblox.exe", 60), fa("chrome.exe", 60)],
+    days: [
+      actDay("2026-12-01", 100, [fa("roblox.exe", 60), fa("chrome.exe", 30)], { budget: 60 }),
+      actDay("2026-12-02", 50, [fa("chrome.exe", 30)]),
+      actDay("2026-12-03", null),
+      actDay("2026-12-04", 20, []),
+    ],
+  };
+  a.toggleActApp("roblox.exe");
+  assert.deepEqual(plain(a.actAppDays()).map((x) => x.minutes), [60, 0, null, null],
+    "0 where figures say it was not used; null where there are no figures");
+  const [used, unused, off, blind] = a.screentime.days;
+  assert.deepEqual(plain(a.actSegments(used)), [{ name: "roblox.exe", pct: 100, cls: "act-c1" }]);
+  assert.equal(a.actBarPct(used), 100);
+  assert.equal(a.actBarPct(unused), 3, "a day without it is a visible zero");
+  assert.equal(a.actBarClass(off), "st-nodata");
+  assert.equal(a.actBarClass(blind), "st-nodata", "no figures for that app is no figure, not zero");
+  assert.equal(a.actBudgetPct(used), null, "the daily limit is not this app's");
+  assert.match(a.actAppSummary(), /1 h/);
+
+  a.toggleActApp("fortnite.exe");
+  assert.ok(plain(a.actAppDays()).every((x) => x.minutes === 0 || x.minutes === null));
+  assert.equal(a.actAppSummary(), "No use recorded in this period", "a day the PC was off is not a day of 0");
+
+  a.toggleActApp("fortnite.exe");
+  assert.equal(a.actApp, null, "choosing it again shows every app");
+});
+
+test("hours are read for one day, and are null for a day recorded before hours existed", () => {
+  const a = loadApp();
+  a.screentime = { ...WEEK, period: "day", days: [actDay("2026-12-01", 60, [], { hours: null })] };
+  assert.equal(a.actHours, null);
+
+  const hours = Array.from({ length: 24 }, () => 0);
+  hours[20] = 45;
+  hours[21] = 15;
+  a.screentime = { ...WEEK, period: "day", days: [actDay("2026-12-01", 60, [], { hours })] };
+  const h = plain(a.actHours);
+  assert.equal(h.length, 24);
+  assert.deepEqual(h[20], { h: 20, minutes: 45, pct: 100 });
+  assert.equal(h[21].pct, 33);
+  assert.equal(h[0].pct, 0);
+
+  a.screentime = { ...WEEK, period: "week", days: [actDay("2026-12-01", 60, [], { hours })] };
+  assert.equal(a.actHours, null, "a week is drawn by day, not by hour");
+});
+
+test("the app list shows ten until asked for all", () => {
+  const a = loadApp();
+  a.screentime = {
+    ...WEEK,
+    focus_totals: Array.from({ length: 12 }, (_, i) => fa("app" + i + ".exe", 120 - i * 10)),
+  };
+  const ten = plain(a.actApps);
+  assert.equal(ten.length, 10);
+  assert.equal(ten[0].pct, 100);
+  assert.equal(ten[1].pct, 92, "relative to the heaviest");
+  assert.deepEqual(ten.slice(0, 5).map((x) => x.cls), ["act-c1", "act-c2", "act-c3", "act-c4", ""],
+    "the colour an app wears in the chart is the one it wears in the list");
+  assert.equal(a.actHasMore, true);
+  assert.match(a.actShowAllLabel(), /12/);
+  assert.match(a.actAppsHeading(), /12/, "the heading counts every app, not the ten shown");
+  a.actShowAll = true;
+  assert.equal(plain(a.actApps).length, 12);
+  assert.equal(a.actHasMore, false);
+
+  // Exactly ten has nothing more to show; eleven does.
+  a.actShowAll = false;
+  a.screentime.focus_totals = a.screentime.focus_totals.slice(0, 10);
+  assert.equal(a.actHasMore, false);
+  a.screentime.focus_totals.push(fa("eleventh.exe", 1));
+  assert.equal(a.actHasMore, true);
+});
+
+// The markup binds geometry as plain style strings, the form Alpine's CSP build accepts.
+test("each bar's geometry is the style the markup binds", () => {
+  const a = loadApp();
+  a.screentime = { ...WEEK, days: [actDay("2026-12-01", 120, [], { budget: 60, over_budget: true }), actDay("2026-12-02", 30)] };
+  const [over, small] = a.screentime.days;
+  assert.equal(a.actBarStyle(over), "height: 100%");
+  assert.equal(a.actBarStyle(small), "height: 25%");
+  assert.equal(a.actBudgetStyle(over), "bottom: 50%");
+  assert.equal(a.actOverStyle(over), "bottom: calc(100% + 2px)", "the marker sits on top of its bar");
+  assert.equal(a.actSegmentStyle({ pct: 37.5 }), "height: 37.5%");
+  assert.equal(a.actAppBarStyle({ pct: 0 }), "width: 1%", "an app with a minute still shows");
+  assert.equal(a.actHourStyle({ minutes: 0, pct: 0 }), "height: 0%");
+  assert.equal(a.actHourStyle({ minutes: 1, pct: 2 }), "height: 4%", "a minute in an hour is visible");
+  assert.equal(a.actHourLabel({ h: 23, minutes: 45 }), "23:00–00:00: 45 min");
+});
+
+// A bar's width must not say how far into the week it is. Drawn as the server sends it, a Tuesday
+// week was two half-width bars, and every day redrew the chart's geometry.
+test("a period still running keeps a slot for each day to come; a finished one has none", () => {
+  const a = loadApp();
+  a.screentime = {
+    ...WEEK, from: "2026-12-07", to: "2026-12-13", includes_today: true,
+    days: [actDay("2026-12-07", 66), actDay("2026-12-08", 90, [], { today: true })],
+  };
+  assert.deepEqual(plain(a.actComing), [
+    { date: "2026-12-09" }, { date: "2026-12-10" }, { date: "2026-12-11" },
+    { date: "2026-12-12" }, { date: "2026-12-13" },
+  ]);
+  a.screentime = {
+    ...WEEK, period: "month", from: "2026-12-01", to: "2026-12-31", includes_today: true,
+    days: [actDay("2026-12-30", 10, [], { today: true })],
+  };
+  assert.deepEqual(plain(a.actComing), [{ date: "2026-12-31" }], "the last day of the month is a slot too");
+  a.screentime = { ...a.screentime, days: [actDay("2026-12-31", 10, [], { today: true })] };
+  assert.deepEqual(plain(a.actComing), [], "today is the period's last day");
+  a.screentime = { ...WEEK, days: [actDay("2026-11-30", 1), actDay("2026-12-06", 2)] };
+  assert.deepEqual(plain(a.actComing), [], "a finished week has no days to come");
+  a.screentime = { ...WEEK, period: "day", includes_today: true, from: "2026-12-08", to: "2026-12-08", days: [] };
+  assert.deepEqual(plain(a.actComing), [], "nothing drawn, nothing to pad");
+});
+
+test("a week's bars are captioned by weekday, a month's every seventh day", () => {
+  const a = loadApp();
+  a.screentime = { ...WEEK, period: "week" };
+  assert.equal(a.actBarCaption({ date: "2026-12-07" }), "M");
+  a.screentime = { ...WEEK, period: "month" };
+  assert.equal(a.actBarCaption({ date: "2026-12-01" }), "1");
+  assert.equal(a.actBarCaption({ date: "2026-12-08" }), "8");
+  assert.equal(a.actBarCaption({ date: "2026-12-02" }), "", "the rest stay blank, or a month is unreadable");
+  a.lang = "tr";
+  a.screentime = { ...WEEK, period: "week" };
+  assert.equal(a.actBarCaption({ date: "2026-12-07" }), "P", "Pazartesi");
+});
+
+test("the change line says less, more or the same, and nothing without a baseline", () => {
+  const a = loadApp();
+  const line = (period, change_pct, prev) => {
+    a.screentime = { ...WEEK, period, change_pct, prev_daily_avg_mins: prev };
+    return a.actChangeLabel();
+  };
+  assert.match(line("week", -12, 100), /12% less/);
+  assert.match(line("week", -12, 100), /week/);
+  assert.match(line("week", 25, 100), /25% more/);
+  assert.match(line("month", 25, 100), /month/);
+  assert.match(line("day", 25, 100), /day/);
+  assert.match(line("week", 0, 100), /same/i);
+  assert.equal(line("week", null, null), "", "no earlier period, no comparison");
+});
+
+test("a limited app shows the time that counted toward its limit", () => {
+  const a = loadApp();
+  a.screentime = { ...WEEK, app_totals: [fa("roblox.exe", 90)] };
+  assert.equal(a.actOpenTime("roblox.exe"), 90);
+  assert.equal(a.actOpenTime("chrome.exe"), null, "no limit, no open time");
+  assert.equal(a.actOpenTimeLabel("roblox.exe"), "Counted toward its limit: 1 h 30 min");
+  assert.equal(a.actOpenTimeLabel("chrome.exe"), "");
+});
+
+test("from one day, an app's week is one step away", async () => {
+  const { a, seen } = actWithFetch();
+  a.actPeriod = "day";
+  a.actDate = "2026-12-02";
+  a.actApp = "roblox.exe";
+  await a.setActPeriod("week");
+  assert.equal(a.actPeriod, "week");
+  assert.equal(a.actDate, "2026-12-02");
+  assert.equal(a.actApp, "roblox.exe", "the app stays chosen");
+  assert.equal(seen[0], "/api/screentime?period=week&date=2026-12-02");
+});
+
+test("a bar opens its day", async () => {
+  const { a, seen } = actWithFetch();
+  a.actPeriod = "month";
+  await a.actOpenDay("2026-12-02");
+  assert.equal(a.actPeriod, "day");
+  assert.equal(seen[0], "/api/screentime?period=day&date=2026-12-02");
+});
+
+// The Today card used to say when the helper that reports on-screen time was not running. That
+// figure lives on the Day tab now, so the explanation moves with it.
+test("a day without app figures explains why, and today names the helper", () => {
+  const a = loadApp();
+  a.screentime = { ...WEEK, period: "day", days: [actDay("2026-12-08", 30, [], { today: true })] };
+  assert.match(a.actNoFocusNote(), /helper/);
+  a.screentime = { ...WEEK, period: "day", days: [actDay("2026-12-01", 30, [])] };
+  assert.match(a.actNoFocusNote(), /wasn't recorded/);
+  assert.doesNotMatch(a.actNoFocusNote(), /helper/, "a past day's cause is not knowable now");
+  a.screentime = { ...WEEK, period: "day", days: [actDay("2026-12-01", 30, [fa("a.exe", 30)])] };
+  assert.equal(a.actNoFocusNote(), "");
+  a.screentime = { ...WEEK, period: "week", days: [actDay("2026-12-01", 30, [])] };
+  assert.equal(a.actNoFocusNote(), "Which apps he used this week wasn't recorded.",
+    "a week with no figures at all says why its app list is empty");
+});
+
+test("a period with nothing measured says so, and a measured one says nothing", () => {
+  const a = loadApp();
+  assert.equal(a.actEmptyNote(), "", "nothing has loaded yet, which is not 'nothing recorded'");
+  a.screentime = { ...WEEK, days: [actDay("2026-12-01", null), actDay("2026-12-02", null)], measured_days: 0 };
+  assert.match(a.actEmptyNote(), /Nothing was recorded/);
+  a.screentime = { ...WEEK, days: [actDay("2026-12-01", 30), actDay("2026-12-02", null)], measured_days: 1 };
+  assert.equal(a.actEmptyNote(), "");
+});
+
+test("the title names the period in the dashboard's language", () => {
+  const a = loadApp();
+  a.screentime = { ...WEEK, period: "month", from: "2026-12-01", to: "2026-12-31" };
+  assert.match(a.actTitle(), /December 2026/);
+  a.lang = "nl";
+  assert.match(a.actTitle(), /december 2026/);
+  a.lang = "en";
+  a.screentime = { ...WEEK, period: "day", from: "2026-12-07", to: "2026-12-07" };
+  assert.match(a.actTitle(), /Monday/);
+  a.screentime = { ...WEEK };
+  assert.match(a.actTitle(), /30 November/);
+  assert.match(a.actTitle(), /6 December 2026/);
+  assert.equal(loadApp().actTitle(), "", "nothing loaded, no title");
+});
+
+// A week holding every state a bar can be in, for the key and the labels below.
+const EVERY_STATE = () => ({
+  ...WEEK,
+  focus_totals: [fa("chrome.exe", 50), fa("robloxplayerbeta.exe", 40), fa("a.exe", 5), fa("b.exe", 4), fa("c.exe", 1)],
+  days: [
+    actDay("2026-11-30", 60, [fa("chrome.exe", 30), fa("robloxplayerbeta.exe", 20)], { budget: 120 }),
+    actDay("2026-12-01", 90, [fa("robloxplayerbeta.exe", 20)], { budget: 60, over_budget: true }),
+    actDay("2026-12-02", 30, []),
+    actDay("2026-12-03", null),
+    actDay("2026-12-04", 4, []),
+    actDay("2026-12-05", 0, []),
+    actDay("2026-12-06", 45, [fa("chrome.exe", 20)]),
+  ],
+});
+
+test("the key names the top apps, Other, the day states, and only the limit marks the bars carry", () => {
+  const a = loadApp();
+  a.screentime = EVERY_STATE();
+  assert.deepEqual(plain(a.actLegend), [
+    { label: "Google Chrome", cls: "act-c1" },
+    { label: "Roblox", cls: "act-c2" },
+    { label: "a", cls: "act-c3" },
+    { label: "b", cls: "act-c4" },
+    { label: "Other", cls: "act-other" },
+    { label: "Apps not recorded", cls: "act-nofocus" },
+    { label: "Not measured", cls: "st-nodata" },
+    { label: "Daily limit", cls: "act-limit" },
+    { label: "Over the limit", cls: "act-over" },
+  ]);
+  const tail = () => plain(a.actLegend).map((k) => k.cls).slice(-3);
+  a.screentime = { ...EVERY_STATE(), days: [actDay("2026-11-30", 60, [fa("chrome.exe", 30)])] };
+  assert.deepEqual(tail(), ["act-other", "act-nofocus", "st-nodata"], "no limit that week, no limit marks");
+  a.screentime = { ...EVERY_STATE(), days: [actDay("2026-11-30", 60, [], { budget: 120 })] };
+  assert.deepEqual(tail(), ["act-nofocus", "st-nodata", "act-limit"], "a limit kept: the line, not the marker");
+
+  // One app: its own colour, and the hatch; a day's limit describes the day, not the app.
+  a.screentime = EVERY_STATE();
+  a.actApp = "robloxplayerbeta.exe";
+  assert.deepEqual(plain(a.actLegend), [
+    { label: "Roblox", cls: "act-c2" },
+    { label: "Not measured", cls: "st-nodata" },
+  ]);
+  a.actApp = "c.exe";
+  assert.deepEqual(plain(a.actLegend)[0], { label: "c", cls: "act-pick" }, "an app outside the top four");
+});
+
+// The key is right only while it names what the bars wear. Its classes and theirs are compared
+// over a week holding every state, so a restyled bar fails here rather than leaving its swatch.
+test("the key's swatches are exactly the classes the bars wear", () => {
+  const a = loadApp();
+  a.screentime = EVERY_STATE();
+  const worn = new Set();
+  for (const d of a.screentime.days) {
+    worn.add(a.actBarClass(d));
+    for (const seg of a.actSegments(d)) worn.add(seg.cls);
+    if (a.actBudgetPct(d) !== null) worn.add(a.actLimitClass());
+    if (a.actOverLimit(d)) worn.add(a.actOverClass());
+  }
+  assert.deepEqual([...worn].sort(), plain(a.actLegend).map((k) => k.cls).sort());
+});
+
+test("a day of no minutes splits into empty segments, never into NaN", () => {
+  const a = loadApp();
+  a.screentime = EVERY_STATE();
+  const segs = plain(a.actSegments(actDay("2026-12-05", 0, [fa("chrome.exe", 0)])));
+  assert.ok(segs.length > 0);
+  assert.ok(segs.every((x) => x.pct === 0), JSON.stringify(segs));
+});
+
+test("each bar's label gives the day, the time and the limit in words", () => {
+  const a = loadApp();
+  a.screentime = EVERY_STATE();
+  assert.deepEqual(a.screentime.days.map((d) => a.actBarLabel(d)), [
+    "Mon 30 Nov: 1 h of the 2 h limit",
+    "Tue 1 Dec: 1 h 30 min of the 1 h limit — over the limit",
+    "Wed 2 Dec: 30 min — which apps he used wasn't recorded",
+    "Thu 3 Dec: not measured — the PC was off or nestwatch was not running",
+    "Fri 4 Dec: 4 min",
+    "Sat 5 Dec: 0 min",
+    "Sun 6 Dec: 45 min",
+  ]);
+  assert.equal(a.actBarLabel(actDay("2026-12-06", 45, [fa("x.exe", 1)], { budget: 0, over_budget: true })),
+    "Sun 6 Dec: 45 min", "a limit of 0 is no limit, and nothing can be over it");
+  assert.deepEqual(a.screentime.days.map((d) => a.actOverLimit(d)), [false, true, false, false, false, false, false]);
+
+  a.actApp = "robloxplayerbeta.exe";
+  assert.deepEqual(a.screentime.days.map((d) => a.actBarLabel(d)), [
+    "Mon 30 Nov: Roblox, 20 min",
+    "Tue 1 Dec: Roblox, 20 min",
+    "Wed 2 Dec: which apps he used wasn't recorded",
+    "Thu 3 Dec: not measured — the PC was off or nestwatch was not running",
+    "Fri 4 Dec: which apps he used wasn't recorded",
+    "Sat 5 Dec: which apps he used wasn't recorded",
+    "Sun 6 Dec: Roblox, 0 min",
+  ]);
+  assert.ok(a.screentime.days.every((d) => a.actOverLimit(d) === false), "the daily limit is not the app's");
+});
+
+// The day list is the chart's text alternative, so it says what each bar says, in the same three
+// languages. It once had its own English-only phrasing, and the two disagreed on the same card.
+test("the day list gives each day its bar's words, and the key's name for a day with no figure", () => {
+  const a = loadApp();
+  a.screentime = EVERY_STATE();
+  assert.deepEqual(a.screentime.days.map((d) => a.actDayFigure(d)), [
+    "1 h of the 2 h limit",
+    "1 h 30 min of the 1 h limit — over the limit",
+    "30 min — which apps he used wasn't recorded",
+    "Not measured",
+    "4 min",
+    "0 min",
+    "45 min",
+  ]);
+  a.actApp = "robloxplayerbeta.exe";
+  assert.deepEqual(a.screentime.days.map((d) => a.actDayFigure(d)), [
+    "Roblox, 20 min", "Roblox, 20 min", "Apps not recorded", "Not measured",
+    "Apps not recorded", "Apps not recorded", "Roblox, 0 min",
+  ]);
+});
+
+test("with one app chosen, the bars are scaled to that app and not to the day's limit", () => {
+  const a = loadApp();
+  a.screentime = { ...WEEK, days: [
+    actDay("2026-12-01", 100, [fa("r.exe", 20)], { budget: 600 }),
+    actDay("2026-12-02", 100, [fa("r.exe", 40)], { budget: 600 }),
+  ] };
+  a.actApp = "r.exe";
+  assert.deepEqual(a.screentime.days.map((d) => a.actBarPct(d)), [50, 100]);
+  a.actApp = null;
+  assert.deepEqual(a.screentime.days.map((d) => a.actBarPct(d)), [17, 17], "every app: the limit is on the chart");
+});
+
+test("one app's summary is its total and the average of the finished days that have figures", () => {
+  const a = loadApp();
+  a.screentime = { ...WEEK, includes_today: true, days: [
+    actDay("2026-11-30", 60, [fa("r.exe", 10)]),
+    actDay("2026-12-01", 60, [fa("r.exe", 21)]),
+    actDay("2026-12-02", null),
+    actDay("2026-12-03", 30, [fa("x.exe", 30)]),
+    actDay("2026-12-04", 50, [fa("r.exe", 40)], { today: true }),
+  ] };
+  a.actApp = "r.exe";
+  assert.equal(a.actAppSummary(), "1 h 11 min in total, 10 min a day on average",
+    "(10 + 21 + 0) / 3: an unmeasured day is not a day of 0, and today is not finished");
+  a.screentime = { ...a.screentime, days: [actDay("2026-12-04", 50, [fa("r.exe", 40)], { today: true })] };
+  assert.equal(a.actAppSummary(), "40 min in total", "no finished day, no average");
+  a.screentime = { ...WEEK, period: "day", days: [actDay("2026-12-03", 30, [fa("r.exe", 25)])] };
+  assert.equal(a.actAppSummary(), "25 min in total", "a day is its own average");
+  a.screentime = { ...WEEK, days: [actDay("2026-12-03", 30, [fa("x.exe", 30)])] };
+  assert.equal(a.actAppSummary(), "Not used in this period");
+});
+
+test("the headline reads the period's total, its daily average and the change, in words", () => {
+  const a = loadApp();
+  a.screentime = { ...WEEK, total_mins: 157, measured_days: 3, daily_avg_mins: 66 };
+  assert.equal(a.actTotalLabel(), "Total 2 h 37 min");
+  assert.equal(a.actAvgLabel(), "Daily average 1 h 6 min");
+  a.screentime = { ...WEEK, daily_avg_mins: null };
+  assert.equal(a.actAvgLabel(), "", "no finished day yet");
+  a.screentime = { ...WEEK, period: "day", daily_avg_mins: 66 };
+  assert.equal(a.actAvgLabel(), "", "a day has no daily average");
+
+  const change = (period, change_pct) => {
+    a.screentime = { ...WEEK, period, change_pct };
+    return a.actChangeLabel();
+  };
+  assert.deepEqual(["day", "week", "month"].map((p) => [change(p, -49), change(p, 20), change(p, 0)]), [
+    ["49% less than the day before", "20% more than the day before", "The same as the day before"],
+    ["49% less a day than the week before", "20% more a day than the week before",
+      "The same daily average as the week before"],
+    ["49% less a day than the month before", "20% more a day than the month before",
+      "The same daily average as the month before"],
+  ]);
+  assert.equal(change("week", null), "");
+});
+
+// "Total 0 min" beside "nothing was recorded" is the absent-as-zero the card exists to avoid,
+// and the Day tab of a today paused from its start would open on it.
+test("a period with nothing measured states no total", () => {
+  const a = loadApp();
+  assert.equal(a.actTotalLabel(), "", "nothing loaded yet");
+  a.screentime = { ...WEEK, days: [actDay("2026-12-01", null)], total_mins: 0, measured_days: 0 };
+  assert.equal(a.actTotalLabel(), "");
+  a.screentime = { ...WEEK, days: [actDay("2026-12-01", 0, [])], total_mins: 0, measured_days: 1 };
+  assert.equal(a.actTotalLabel(), "Total 0 min", "a measured day nobody used the PC is a real zero");
+});
+
+// "Not used" is a claim about every day of the period. With a day the PC was off, or a day the
+// helper reported nothing, the most the card knows is that no use was recorded.
+test("an app is called unused only when every day of the period has figures", () => {
+  const a = loadApp();
+  a.actApp = "r.exe";
+  a.screentime = { ...WEEK, days: [actDay("2026-12-01", null), actDay("2026-12-02", 30, [])] };
+  assert.equal(a.actAppSummary(), "No use recorded in this period", "no day has figures for it");
+  a.screentime = { ...WEEK, days: [actDay("2026-12-01", null), actDay("2026-12-02", 30, [fa("x.exe", 30)])] };
+  assert.equal(a.actAppSummary(), "No use recorded in this period", "a day the PC was off");
+  a.screentime = { ...WEEK, days: [actDay("2026-12-02", 30, [fa("x.exe", 30)])] };
+  assert.equal(a.actAppSummary(), "Not used in this period");
+});
+
+// A dead helper on the real PC would otherwise give a week of outlined bars and no app list,
+// with nothing saying why the list is missing.
+test("a week or month with screen time and no app figures says so in a sentence", () => {
+  const a = loadApp();
+  const blind = { ...WEEK, focus_totals: [], days: [actDay("2026-12-01", 60, []), actDay("2026-12-02", null)] };
+  a.screentime = blind;
+  assert.equal(a.actNoFocusNote(), "Which apps he used this week wasn't recorded.");
+  a.screentime = { ...blind, period: "month" };
+  assert.equal(a.actNoFocusNote(), "Which apps he used this month wasn't recorded.");
+  a.screentime = { ...blind, focus_totals: [fa("x.exe", 5)] };
+  assert.equal(a.actNoFocusNote(), "", "some figures: the outlined bars and the key say it");
+  a.screentime = { ...blind, days: [actDay("2026-12-01", 4, [])] };
+  assert.equal(a.actNoFocusNote(), "", "under the five minutes that count as evidence");
+});
+
+// A group or `*` limit is charged from the pages the helper reports, so with the helper silent
+// those rows count less than he used. The Today card is where the parent reads them.
+test("the Today card explains a page-counting limit when the helper has reported nothing", () => {
+  const a = loadApp();
+  const note = "No focus figures today. Group and * limits count web pages using a helper that runs in your child's own session — if it is not running, the pages he visited are missing from them.";
+  assert.equal(a.todayFocusNote(), "", "nothing loaded");
+  a.today = { focus_missing: true, per_app: [{ name: "chrome.exe" }], groups: [] };
+  assert.equal(a.todayFocusNote(), "", "an exact name is charged by the program, not by pages");
+  a.today = { focus_missing: true, per_app: [{ name: "chrome.exe" }, { name: "*roblox*" }], groups: [] };
+  assert.equal(a.todayFocusNote(), note);
+  a.today = { focus_missing: true, per_app: [], groups: [{ name: "Games" }] };
+  assert.equal(a.todayFocusNote(), note);
+  a.today = { focus_missing: false, per_app: [{ name: "*roblox*" }], groups: [{ name: "Games" }] };
+  assert.equal(a.todayFocusNote(), "", "figures arrived: nothing to explain");
+});
+
+test("a period with nothing recorded says so in its own words", () => {
+  const a = loadApp();
+  const note = (period) => {
+    a.screentime = { ...WEEK, period, days: [actDay("2026-12-01", null)], measured_days: 0 };
+    return a.actEmptyNote();
+  };
+  assert.equal(note("day"), "Nothing was recorded on this day — the PC was off, or it is from before nestwatch's history starts.");
+  assert.equal(note("month"), "Nothing was recorded this month — the PC was off, or it is from before nestwatch's history starts.");
+});
+
+test("the title is exact for each period, and a date it cannot read is shown as sent", () => {
+  const a = loadApp();
+  a.screentime = { ...WEEK, period: "month", from: "2026-12-01", to: "2026-12-31" };
+  assert.equal(a.actTitle(), "December 2026");
+  a.screentime = { ...WEEK, from: "garbage", to: "2026-12-06" };
+  assert.equal(a.actTitle(), "garbage – 2026-12-06");
+  assert.equal(a.actDayName("garbage"), "garbage");
+});
+
+test("the arrows and the tabs refuse what they cannot do, and say so", async () => {
+  const { a, seen } = actWithFetch();
+  assert.equal(await a.actBack(), false, "nothing loaded, nothing to step back from");
+  assert.equal(await a.actForward(), false);
+  assert.equal(await a.setActPeriod("year"), false);
+  assert.equal(seen.length, 0);
+
+  a.actShowAll = true;
+  await a.setActPeriod("week");
+  assert.equal(a.actShowAll, false, "another period starts with its first ten apps");
+});
+
+test("the empty slots stop at the period's end, and at a month's length whatever `to` says", () => {
+  const a = loadApp();
+  a.screentime = { ...WEEK, period: "day", includes_today: true, from: "2026-12-08", to: "2026-12-08",
+    days: [actDay("2026-12-08", 5, [], { today: true })] };
+  assert.deepEqual(plain(a.actComing), [], "a day has no days to come");
+  a.screentime = { ...WEEK, includes_today: true, to: "2027-12-31", days: [actDay("2026-12-01", 5)] };
+  assert.equal(a.actComing.length, 31);
+  assert.equal(a.actComing[30].date, "2027-01-01");
+});
+
+test("a failed report says which card it was for", async () => {
+  const toasts = [];
+  const a = loadApp({ fetch: async () => ({ ok: false, status: 500 }) });
+  a.toast = (msg, kind) => toasts.push([msg, kind]);
+  assert.equal(await a.loadScreentime(), false);
+  assert.deepEqual(toasts, [["Failed to load the activity report", "error"]]);
+});
+
+test("the poll refreshes the open period only while it holds today", () => {
+  let tick = null;
+  const { a, seen } = actWithFetch(WEEK, {
+    setInterval: (fn) => { tick = fn; return 1; },
+    clearInterval: () => {},
+    document: {
+      hidden: false,
+      addEventListener() {},
+      documentElement: { setAttribute() {}, removeAttribute() {}, lang: "" },
     },
   });
+  a.authed = true;
+  a.loadToday = () => {};
+  a.loadTimeRequests = () => {};
+  a.startEvents = () => {};
+  a.startPolling();
 
-  await a.loadScreentime();
-  assert.equal(seen[0], "/api/screentime?days=30", "the default is sent explicitly, not implied");
-
-  await a.setStDays(90);
-  assert.equal(seen[1], "/api/screentime?days=90");
+  tick();
+  assert.equal(seen.length, 0, "nothing loaded yet: the report is fetched when the card opens");
+  a.screentime = { ...WEEK, includes_today: false };
+  tick();
+  assert.equal(seen.length, 0, "a finished week does not change");
+  a.screentime = { ...WEEK, includes_today: true };
+  tick();
+  assert.equal(seen.length, 1, "today's period grows while it is open");
 });
 
 // --- Display names and durations ----------------------------------------------------------------
@@ -1615,7 +2127,7 @@ test("a report that cannot tell shows nothing at all", () => {
 // panel, since a warning that appears every day stops being read.
 test("a quiet day says so, rather than looking like a check that never ran", () => {
   const a = appWithFirstSeen({
-    date: "2026-08-19", apps: [], count: 0, baseline_days: 12, baseline_overflow: false,
+    apps: [], count: 0, baseline_days: 12, baseline_overflow: false,
   });
   assert.equal(a.showFirstSeen, false, "an empty notice is not worth the warning panel");
   assert.equal(a.showFirstSeenQuiet, true, "but it must reach the reader as words");
@@ -1629,7 +2141,7 @@ test("a quiet day says so, rather than looking like a check that never ran", () 
 // exactly like a fresh install, on the dashboard and in the log both.
 test("a check that gave up says so, instead of looking like nothing happened", () => {
   const a = appWithFirstSeen({
-    date: "2026-08-19", apps: [], count: 0, baseline_days: 3, baseline_overflow: true,
+    apps: [], count: 0, baseline_days: 3, baseline_overflow: true,
   });
   assert.equal(a.showFirstSeenStopped, true, "the parent has to learn the check stopped");
   assert.equal(a.showFirstSeenQuiet, false, "a stopped check is not a quiet day");
@@ -1639,40 +2151,51 @@ test("a check that gave up says so, instead of looking like nothing happened", (
 
 test("a new app is announced with the strength of the claim beside it", () => {
   const a = appWithFirstSeen({
-    date: "2026-08-19",
     apps: [{ name: "discord.exe", minutes: 42 }],
     count: 1, baseline_days: 12,
   });
   assert.equal(a.showFirstSeen, true);
-  assert.equal(a.firstSeenHeading(), "1 new app");
-  assert.match(a.firstSeenNote(), /2026-08-19/);
+  assert.match(a.firstSeenHeading(), /: 1 app$/);
   assert.match(a.firstSeenNote(), /12 earlier days/,
     "a parent cannot weigh 'new' without knowing what it is new against");
 });
 
 test("one day of history is described in the singular, not '1 earlier days'", () => {
-  const a = appWithFirstSeen({ date: "2026-08-19", apps: [{ name: "x.exe", minutes: 1 }],
-                               count: 1, baseline_days: 1 });
+  const a = appWithFirstSeen({ apps: [{ name: "x.exe", minutes: 1 }], count: 1, baseline_days: 1 });
   assert.match(a.firstSeenNote(), /1 earlier day\b/);
   assert.doesNotMatch(a.firstSeenNote(), /1 earlier days/);
 });
 
 test("a capped list says so, so the notice cannot understate what happened", () => {
   const apps = Array.from({ length: 8 }, (_, i) => ({ name: "n" + i + ".exe", minutes: 10 }));
-  const a = appWithFirstSeen({ date: "2026-08-19", apps, count: 13, baseline_days: 30 });
+  const a = appWithFirstSeen({ apps, count: 13, baseline_days: 30 });
   const h = a.firstSeenHeading();
-  assert.match(h, /13 new apps/, `must lead with the true total: ${h}`);
+  assert.match(h, /13 apps/, `must lead with the true total: ${h}`);
   assert.match(h, /showing the 8/, `must admit the list is capped: ${h}`);
 });
 
 test("the plural is right at every count", () => {
   const mk = (count, shown) => appWithFirstSeen({
-    date: "2026-08-19", count, baseline_days: 5,
+    count, baseline_days: 5,
     apps: Array.from({ length: shown }, (_, i) => ({ name: i + ".exe", minutes: 1 })),
   });
-  assert.equal(mk(1, 1).firstSeenHeading(), "1 new app");
-  assert.equal(mk(2, 2).firstSeenHeading(), "2 new apps");
+  assert.match(mk(1, 1).firstSeenHeading(), /: 1 app$/);
+  assert.match(mk(2, 2).firstSeenHeading(), /: 2 apps$/);
   assert.doesNotMatch(mk(1, 1).firstSeenHeading(), /apps/);
+});
+
+// "New" means new in the period on screen, so the notice has to say which period that is.
+test("the notice names the period on screen", () => {
+  const a = appWithFirstSeen({ apps: [], count: 0, baseline_days: 4, baseline_overflow: false });
+  a.screentime.period = "week";
+  assert.match(a.firstSeenHeading(), /this week/);
+  assert.match(a.firstSeenQuietNote(), /this week/);
+  a.screentime.period = "month";
+  assert.match(a.firstSeenHeading(), /this month/);
+  assert.match(a.firstSeenQuietNote(), /this month/);
+  a.screentime.period = "day";
+  assert.match(a.firstSeenHeading(), /^New on this day/);
+  assert.match(a.firstSeenQuietNote(), /this day/);
 });
 
 test("a missing screentime object does not throw", () => {
@@ -1684,201 +2207,14 @@ test("a missing screentime object does not throw", () => {
   assert.equal(a.firstSeenHeading(), "");
 });
 
-// --- today's usage timeline ------------------------------------------------
-//
-// The only view that answers *when* rather than *how much*. Its whole difficulty is pairing, and
-// pairing has exactly one dangerous failure: joining a start to a stop that belongs to a different
-// session. That draws a bar from an afternoon crash through to bedtime and calls it use — which is
-// the defect this feature was blocked on (DECLINED-OPTIONS, raised as O36), reappearing one layer up.
-
-/** Events as `/api/usage` delivers them: newest first, RFC 3339 with a local-time offset. */
-function ev(kind, hhmm, day = "2026-08-25") {
-  const [h, m] = hhmm.split(":");
-  const d = new Date(`${day}T${h}:${m}:00`);           // local time, matching what the API renders
-  return { event: kind, ts: d.toISOString() };
-}
-function timelineOf(list, nowMin = 23 * 60) {
-  return loadApp().dayTimeline(list, "2026-08-25", nowMin);
-}
-// Both forward the optional day. Dropping it silently is not hypothetical: the first version of
-// these took only the time, so `STOP("10:00", "2026-08-24")` quietly built a *today* event and the
-// other-days test failed against correct code.
-const START = (t, day) => ev("session_start", t, day);
-const STOP = (t, day) => ev("session_stop", t, day);
-
-test("a paired session becomes one span", () => {
-  const spans = timelineOf([STOP("10:30"), START("09:00")]);   // newest first, as delivered
-  assert.equal(spans.length, 1);
-  assert.deepEqual({ ...spans[0] }, { from: 540, to: 630, kind: "use" });
-});
-
-test("events arrive newest-first and are still ordered correctly", () => {
-  const spans = timelineOf([STOP("22:00"), START("21:00"), STOP("10:00"), START("09:00")]);
-  assert.equal(spans.map((s) => s.from).join(","), "540,1260", "oldest span first");
-});
-
-test("a start with no stop before the next start never spans the gap", () => {
-  // The enforcer died at some point after 09:00. Its end is unknowable.
-  const spans = timelineOf([START("20:00"), START("09:00")]);
-  const orphan = spans.find((s) => s.kind === "unknown");
-  assert.ok(orphan, `expected an unknown-end span, got ${JSON.stringify(spans)}`);
-  assert.equal(orphan.from, orphan.to,
-    "an unknown end must have no duration — stretching it to the next start is the original bug");
-  assert.equal(orphan.from, 540);
-});
-
-test("a still-running session is bounded by now, not by midnight", () => {
-  const spans = timelineOf([START("21:00")], 22 * 60 + 30);
-  assert.equal(spans.length, 1);
-  assert.equal(spans[0].kind, "live");
-  assert.equal(spans[0].to, 1350, "ends at 22:30, not 24:00");
-});
-
-test("a stop with nothing open is discarded rather than inventing a span", () => {
-  // Its start was yesterday; this axis is one day wide.
-  // `.length`, never `deepEqual`: the component is built in a `vm` realm, so an array it creates
-  // has that realm's prototype and `deepStrictEqual` rejects it as a different type even when
-  // empty. Documented on the harness and on two earlier tests — and walked into again here, which
-  // is the argument for the comment existing at all.
-  assert.equal(timelineOf([STOP("07:00")]).length, 0);
-});
-
-test("events from other days are excluded", () => {
-  const spans = timelineOf([STOP("10:00", "2026-08-24"), START("09:00", "2026-08-24")]);
-  assert.equal(spans.length, 0, "yesterday's session is not today's timeline");
-});
-
-test("non-session events are ignored", () => {
-  const noise = ev("budget_lock", "12:00");
-  const spans = timelineOf([noise, STOP("10:00"), START("09:00")]);
-  assert.equal(spans.length, 1, "a lock is not a session boundary");
-});
-
-test("unparseable or missing timestamps are skipped, not crashed on", () => {
-  const junk = [{ event: "session_start", ts: "not a date" }, { event: "session_stop" },
-                STOP("10:00"), START("09:00")];
-  const spans = timelineOf(junk);
-  assert.equal(spans.length, 1);
-  assert.equal(spans[0].kind, "use");
-});
-
-test("an empty or absent history yields no timeline rather than throwing", () => {
-  assert.equal(timelineOf([]).length, 0);
-  assert.equal(timelineOf(null).length, 0);
-  assert.equal(timelineOf(undefined).length, 0);
-});
-
-test("geometry is a percentage of the day and never collapses to invisible", () => {
-  const a = loadApp();
-  assert.match(a.spanStyle({ from: 0, to: 720, kind: "use" }), /left:0\.000%;width:50\.000%/);
-  const hairline = a.spanStyle({ from: 600, to: 600, kind: "unknown" });
-  assert.match(hairline, /width:0\.400%/, "a zero-width marker would be invisible");
-  const tiny = a.spanStyle({ from: 600, to: 601, kind: "use" });
-  assert.match(tiny, /width:0\.400%/, "a one-minute session must still be seen");
-});
-
-test("no span kind is told apart by colour alone", () => {
-  const a = loadApp();
-  // Measured in Chrome on the dark theme: bg-primary vs bg-success is a 1.01 contrast ratio —
-  // identical luminance, differing only in hue, and green-against-teal is the textbook
-  // deuteranopia confusion pair. So every kind must carry a non-colour cue as well.
-  //
-  // `live` gets a ring; `unknown` gets no width (`spanStyle`), because its duration is unknown
-  // rather than short. `use` is the plain case both are read against.
-  assert.match(a.spanClass({ kind: "live" }), /\bring-/,
-    "the live span must be marked by shape, not only by being a different green");
-  assert.equal(a.spanStyle({ from: 600, to: 600, kind: "unknown" }).includes("width:0.400%"), true,
-    "an unknown end must stay a hairline — width is its distinguishing cue");
-  assert.doesNotMatch(a.spanClass({ kind: "use" }), /\bring-/,
-    "the ordinary case must not also be ringed, or the cue distinguishes nothing");
-});
-
-test("every span kind is visually and verbally distinct", () => {
-  const a = loadApp();
-  const kinds = ["use", "live", "unknown"];
-  const classes = kinds.map((kind) => a.spanClass({ kind }));
-  assert.equal(new Set(classes).size, 3, `kinds must not share a colour: ${classes}`);
-  // An unknown end must say so, not imply a duration a parent would read as fact.
-  assert.match(a.spanLabel({ from: 540, to: 540, kind: "unknown" }), /end unknown/);
-  assert.match(a.spanLabel({ from: 540, to: 600, kind: "use" }), /09:00 to 10:00/);
-  assert.match(a.spanLabel({ from: 540, to: 600, kind: "live" }), /still on/);
-});
-
-test("the axis is labelled every four hours across the whole day", () => {
-  const t = loadApp().dayTicks;
-  assert.equal(t.map((x) => x.label).join(" "), "00:00 04:00 08:00 12:00 16:00 20:00");
-  assert.equal(t[0].pct, 0);
-  assert.ok(t[t.length - 1].pct < 100, "the last tick must sit inside the axis");
-});
-
-// --- the over-budget bar ----------------------------------------------------
-//
-// `bg-error` against `bg-primary` measures 1.22 in this theme — near-identical luminance differing
-// mostly in hue, and green-against-salmon is a red-green confusion pair. It was the only over/under
-// cue on the bar (the ring in the markup marks the *pinned* day). Screen readers were always told;
-// the reader with neither channel was the sighted colour-blind parent.
-
-test("an over-budget bar is textured, not only coloured", () => {
-  const a = loadApp();
-  const over = a.stBarClass({ minutes_used: 200, over_budget: true });
-  const under = a.stBarClass({ minutes_used: 100, over_budget: false });
-
-  assert.match(over, /\bst-over\b/, "over budget must carry a texture, not just bg-error");
-  assert.doesNotMatch(under, /\bst-over\b/, "the ordinary case must be plain, or the cue means nothing");
-  assert.match(over, /\bbg-error\b/, "the colour stays as reinforcement for those who can see it");
-});
-
-test("the three bar states are mutually distinguishable without colour", () => {
-  const a = loadApp();
-  const states = {
-    nodata: a.stBarClass({ minutes_used: null }),
-    over: a.stBarClass({ minutes_used: 200, over_budget: true }),
-    under: a.stBarClass({ minutes_used: 100, over_budget: false }),
-  };
-  // "not measured" and "over budget" both use a pattern, so they must not use the *same* one —
-  // .st-nodata stripes at 45deg and .st-over at 135deg, deliberately mirrored.
-  assert.notEqual(states.nodata, states.over);
-  assert.match(states.nodata, /\bst-nodata\b/);
-  assert.doesNotMatch(states.nodata, /\bst-over\b/, "an unmeasured day is not an over-budget day");
-  assert.equal(new Set(Object.values(states)).size, 3);
-});
-
-test("every swatch in the chart's key is painted by the same method as the bars", () => {
-  const a = loadApp();
-  // A real day row for each state the chart can draw.
-  const bars = {
-    "within budget": { date: "2026-08-01", minutes_used: 42, over_budget: false },
-    "over budget": { date: "2026-08-02", minutes_used: 300, over_budget: true },
-    "not measured": { date: "2026-08-03", minutes_used: null },
-  };
-
-  const key = a.stBarKey;
-  assert.equal(key.length, 3, "a key that omits a state the chart can draw is a puzzle");
-
-  for (const k of key) {
-    assert.ok(bars[k.label], `the key names a state this test does not know about: ${k.label}`);
-    assert.equal(
-      a.stBarClass(k),
-      a.stBarClass(bars[k.label]),
-      `the "${k.label}" swatch does not look like the bars it claims to explain. This is the ` +
-        "exact failure the key used to have: the markup spelled the three class strings out by " +
-        "hand, so adding the .st-over texture repainted the bars and left the swatch flat",
-    );
-  }
-
-  assert.equal(
-    new Set(key.map((k) => a.stBarClass(k))).size,
-    3,
-    "two swatches that render identically explain nothing",
-  );
-});
-
 test("the text cue that screen readers rely on is still there", () => {
   const a = loadApp();
   // The texture is for sighted colour-blind readers; this is the channel that already worked and
   // must not regress while fixing the other one.
-  assert.match(a.stDayLabel({ minutes_used: 200, budget: 120, over_budget: true }), /over budget/);
-  assert.doesNotMatch(a.stDayLabel({ minutes_used: 100, budget: 120, over_budget: false }), /over budget/);
+  a.screentime = WEEK;
+  const day = (minutes_used, over_budget) => actDay("2026-12-01", minutes_used, [fa("x.exe", 1)], { budget: 120, over_budget });
+  assert.match(a.actBarLabel(day(200, true)), /over the limit$/);
+  assert.doesNotMatch(a.actBarLabel(day(100, false)), /over the limit/);
 });
 
 // --- game portals recognised from the page title -------------------------
@@ -3323,10 +3659,8 @@ test("no dashboard string reaches a person as a literal at the call site", READS
 // and unreviewed, and doubling that before anyone has read it is the more expensive mistake.
 const BUILDS_ENGLISH = [
   "curfewStateLabel", "curfewUntilLabel", "deviceLabel", "enforcementDetail",
-  "firstSeenHeading", "firstSeenNote", "firstSeenQuietNote", "firstSeenStoppedNote",
   "glanceCert", "glanceEnforcement", "glanceRequests", "glanceToday",
-  "pairingSummary", "scopeLabel", "shotAge", "spanLabel",
-  "stBarTitle", "stChangeLabel", "stDayLabel", "stHeading",
+  "pairingSummary", "scopeLabel", "shotAge",
   "todayBarLabel", "windowDayLabel",
 ];
 
@@ -3395,29 +3729,29 @@ test("no bound method starts building English that no table can translate", READ
 // translating one without removing it here fails too.
 const MARKUP_ENGLISH = [
   "(PID", ")? Unsaved work may be lost.", ", newer than the latest release (", "Active",
-  "Apps in this group, comma separated", "At a glance", "By category", "Choose a settings file to restore", "Colour theme",
+  "Apps in this group, comma separated", "At a glance", "Choose a settings file to restore", "Colour theme",
   "Connect", "Copy the child's page link", "Create a pairing link", "Create link",
-  "Daily limit in minutes", "Daily screen-time minutes; choose a day", "Dashboard language",
-  "Dashboard password", "Dashboard password", "Download every day this install still ho",
+  "Daily limit in minutes", "Dashboard language",
+  "Dashboard password", "Dashboard password",
   "Download your curfew, limits, rules and", "Enforcing",
   "Enter your dashboard password once more.", "Expand to fill the window (Esc to close)",
   "First seen", "Games", "Generate code", "Give it times and it runs", "Group name", "Homework",
-  "How many days the report covers", "How often the live view refreshes",
+  "How often the live view refreshes",
   "Language for the child's page", "Limits and curfew may not be applied rig",
-  "Live view stopped updating.", "More-time requests", "Most browser time", "Most time in front",
-  "Most-used apps", "Name for this routine", "No daily limit set — tracking only. Set",
+  "Live view stopped updating.", "More-time requests",
+  "Name for this routine", "No daily limit set — tracking only. Set",
   "No times set — this routine stays manual", "Nothing set up yet", "Pairing QR code", "Remove app",
   "Remove group", "Remove limit", "Remove window", "Restore", "Routine", "Save", "Save",
   "Save current as routine", "Scan this with the phone that has the ap",
   "Screen time and the curfew are anchored", "Screenshot, full size",
-  "Shared daily limit in minutes", "Showing", "Sign in", "Sign in", "Take screenshot", "Terminate",
-  "This PC is running", "This PC never contacts the internet. The", "Times the PC was in use today",
-  "Today's screen time", "Two different measurements.", "Update", "What was refused today",
+  "Shared daily limit in minutes", "Sign in", "Sign in", "Take screenshot", "Terminate",
+  "This PC is running", "This PC never contacts the internet. The",
+  "Today's screen time", "Update", "What was refused today",
   "at any time.", "at least 8 characters", "browser, on the device you are reading t",
-  "check for a newer version", "counts only while the app was the window",
-  "counts time this PC was unlocked with an", "days", "is available — this PC has",
-  "is running now — these are its settings,", "list only names apps that already have a",
-  "lists page titles as the browser showed", "min focused", "min left", "min left", "min used",
+  "check for a newer version",
+  "is available — this PC has",
+  "is running now — these are its settings,",
+  "min left", "min left", "min used",
   "min used today", "of", "on the PC.", "on this PC ·", "reports which zone is anchored.",
   "screen of the monitored PC", "screen of the monitored PC — click to en", "to a phone",
   "to start enforcing.", "while that window is open — \"no games 16",
@@ -3613,6 +3947,27 @@ test("a failed answer leaves the line blank and is asked again", async () => {
 // and forth. Alpine skips writing a value equal to the one the element reports, and an
 // indeterminate bar reports 0, so a bar bound to exactly 0 never got the attribute and slid instead
 // of standing empty — a parent read it as something happening. Each bound bar starts at 0.
+// "Which apps he used wasn't recorded" is decided twice: by the server for the Today card
+// (`FOCUS_EVIDENCE_SECS` in src/rules.rs) and here for the Activity card's days. Changing one
+// alone would let the two cards disagree about the same day.
+test("the Activity card's 'apps not recorded' cutoff is the server's", READS_SOURCE, () => {
+  const rs = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "rules.rs"), "utf8");
+  const secs = rs.match(/^const FOCUS_EVIDENCE_SECS: u64 = (\d+);$/m);
+  const mins = asset("app.js").match(/^const ACT_FOCUS_EVIDENCE_MINS = (\d+);$/m);
+  assert.ok(secs && mins, "one of the two constants has moved or been renamed; find it before relaxing this");
+  assert.equal(Number(mins[1]) * 60, Number(secs[1]));
+});
+
+// `btn-active` is a faint fill in these themes. A chosen button reads as chosen only because its
+// neighbours carry no button chrome, which `btn-ghost` removes; against plain `btn` neighbours it
+// measured 1.04:1. The comment above the refresh cadence says so, and the Activity tabs shipped
+// with `: ''` anyway, so it is a test now.
+test("a button that can be the chosen one leaves its neighbours without chrome", READS_SOURCE, () => {
+  const toggles = asset("index.html").match(/'btn-active'\s*:\s*'[^']*'/g) || [];
+  assert.ok(toggles.length >= 4, `found ${toggles.length} toggles; the scan is broken, not the markup`);
+  assert.deepEqual(toggles.filter((t) => !t.endsWith("'btn-ghost'")), []);
+});
+
 test("every bound progress bar starts determinate", READS_SOURCE, () => {
   const bars = [...asset("index.html").matchAll(/<progress\b[^>]*>/g)].map((m) => m[0]);
   assert.ok(bars.length > 0);

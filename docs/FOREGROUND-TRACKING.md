@@ -28,7 +28,7 @@ Most of this feature is already shipped. Only collection is missing.
 | Storage | **Done.** `screentime.jsonl` rows carry an `apps: {name: minutes}` map (`rules::rollup_row`). |
 | Report | **Done.** `screentime::parse_row` reads that map into `DayRow.apps` as `AppMinutes`. |
 | API | **Done.** `GET /api/screentime` serves it; `GET /api/usage/today` serves today's per-app figures. |
-| Dashboard | **Done.** Per-app bars on the Today card, per-app list under the 30-day chart. |
+| Dashboard | **Done.** Per-app bars for limited apps on the Today card; every app with on-screen time on the Activity card, for a day, week or month. |
 | Collection | **Built, unverified.** `helper --watch` measures focus; the enforcer folds it in each tick. Previously `Usage::accrue` charged an app whenever its process was *running*, and only for apps in `Targets::app_limits`. That still happens, and still drives enforcement — the focus figures are a second, separate number. |
 
 So this is not a new subsystem bolted on. It is one new input feeding a pipeline that is already
@@ -132,7 +132,7 @@ SYSTEM service (session 0)                 Child's session (winsta0\default)
 └──────────────────────────┘               │   emits one line per 30s         │
          │                                 └──────────────────────────────────┘
          ▼
-   screentime.jsonl  ──▶  GET /api/screentime  ──▶  dashboard (already built)
+   screentime.jsonl  ──▶  GET /api/screentime  ──▶  dashboard (Activity card)
 ```
 
 **Why a pipe and not a named pipe or a local port.** `session.rs` already creates an inheritable

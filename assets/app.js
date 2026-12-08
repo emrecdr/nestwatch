@@ -92,6 +92,45 @@ function applyLangAttr(tag) {
 
 applyLangAttr(readLang());
 
+// --- The Activity card's tab, and its calendar -----------------------------------------------
+//
+// The last tab chosen — Day, Week or Month — is remembered on this device, read the same guarded
+// way as the language and for the same reasons. The first visit opens on Day, which is today.
+const ACT_KEY = "nw-activity";
+const ACT_PERIODS = ["day", "week", "month"];
+
+function readActPeriod() {
+  try {
+    const p = localStorage.getItem(ACT_KEY);
+    return ACT_PERIODS.includes(p) ? p : "day";
+  } catch {
+    return "day";
+  }
+}
+
+// How many apps get a colour of their own in the chart; the rest are "Other". Four, because the
+// palette's next steps stop being told apart reliably by a colour-blind reader.
+const ACT_TOP_APPS = 4;
+// Apps listed before "Show all".
+const ACT_LIST_ROWS = 10;
+// The server's `FOCUS_EVIDENCE_SECS`, in minutes: below this a day without app figures may simply
+// not have been reported on yet.
+const ACT_FOCUS_EVIDENCE_MINS = 5;
+
+// A `YYYY-MM-DD` date as midnight UTC. UTC on purpose: these are calendar days the server named,
+// and reading them in this device's zone moves some of them to the day before.
+function actUtcDate(iso) {
+  const [y, m, d] = String(iso).split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d));
+}
+
+// The calendar day after `iso`, across month and year ends and leap days.
+function actNextDay(iso) {
+  const d = actUtcDate(iso);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
 // --- Dashboard strings ------------------------------------------------------------------------
 //
 // English is the table rather than the markup, which is the opposite of `ask.js` and deliberate.
@@ -189,9 +228,7 @@ const UI = {
     takeBackTodaysExtra: "Take back today's extra time for {}",
     perAppUsageToday: "Per-app usage today",
     noFocusFiguresTodayTime: "No focus figures today. Time in front of each app is measured by a helper running in your child's own session — if it is not running, this stays empty even on a busy day. It restarts itself within about half a minute, so if this is still empty later, the helper cannot start at all.",
-    inFrontToday: "In front today",
-    timeEachAppSpentAs: "Time each app spent as the window in front, while somebody was actually at the keyboard. Different from the figures above, which count an app from the moment it starts — a game left running behind a homework window still uses up its limit.",
-    inTheBrowserToday: "In the browser today",
+    noFocusFiguresTodayLimits: "No focus figures today. Group and * limits count web pages using a helper that runs in your child's own session — if it is not running, the pages he visited are missing from them.",
     theTitleEachPageGave: "The title each page gave itself, never its address and never a browsing history. A game portal is labelled when the title names one; a renamed tab or a site not on the list is simply not labelled, so no badge means nothing was recognised — not that nothing was played.",
     appGroupsToday: "App groups today",
     pausedScreenTimeBlockedApps: "Paused — screen-time, blocked apps, and per-app limits are not enforced, and nothing is being recorded while it stays off (curfew still applies).",
@@ -313,21 +350,11 @@ const UI = {
     event: "Event",
     source: "Source",
     noEventsYet: "No events yet",
-    screenTime: "Screen time",
     download: "Download",
     enforcementMayNotHaveBeen: "⚠ Enforcement may not have been running — days below can be missing rather than quiet.",
-    total: "Total",
-    dailyAverage: "Daily average",
-    measuredDays: "Measured days",
     historyFrom: "History from",
-    showLatestInstead: "Show latest instead",
     dayByDayNewestFirst: "Day by day (newest first)",
     date: "Date",
-    whenThePcWasIn: "When the PC was in use today",
-    localTime: "local time",
-    nothingRecordedForThisDay: "Nothing recorded for this day.",
-    focused: "focused",
-    minutes2: "minutes",
     inTheBrowser: "In the browser",
     usageHistory: "Usage history",
     screenTimeAndEnforcementEvents: "Screen-time and enforcement events, newest first.",
@@ -430,6 +457,73 @@ const UI = {
     tConfirmTakeBackCloses: "Taking back today's extra time closes {} now: {} min used today, against its usual {} min. Take it back?",
     tCodeWorth: "Code {} = {} min",
     tChildPageIsNow: "The child's page is now {}.",
+    // The Activity card (Day / Week / Month).
+    tFailedLoadScreenTime: "Failed to load the activity report",
+    actOther: "Other",
+    actAppsNotRecorded: "Apps not recorded",
+    actNotMeasured: "Not measured",
+    actLimitLine: "Daily limit",
+    actOverLimit: "Over the limit",
+    actBarNotMeasured: "{}: not measured — the PC was off or nestwatch was not running",
+    actBarAppsNotRecorded: "{}: which apps he used wasn't recorded",
+    actBarApp: "{}, {}",
+    actBarDay: "{}: {}",
+    actBarOfLimit: "{} of the {} limit",
+    actBarOverLimit: "{} of the {} limit — over the limit",
+    actWithNoApps: "{} — which apps he used wasn't recorded",
+    actLessDay: "{}% less than the day before",
+    actLessWeek: "{}% less a day than the week before",
+    actLessMonth: "{}% less a day than the month before",
+    actMoreDay: "{}% more than the day before",
+    actMoreWeek: "{}% more a day than the week before",
+    actMoreMonth: "{}% more a day than the month before",
+    actSameDay: "The same as the day before",
+    actSameWeek: "The same daily average as the week before",
+    actSameMonth: "The same daily average as the month before",
+    actTotal: "Total {}",
+    actDailyAvg: "Daily average {}",
+    actShowAllApps: "Show all {}",
+    actAppNotUsed: "Not used in this period",
+    actAppNoUseRecorded: "No use recorded in this period",
+    actAppTotal: "{} in total",
+    actAppTotalAvg: "{} in total, {} a day on average",
+    actOpenTime: "Counted toward its limit: {}",
+    actNothingDay: "Nothing was recorded on this day — the PC was off, or it is from before nestwatch's history starts.",
+    actNothingWeek: "Nothing was recorded this week — the PC was off, or it is from before nestwatch's history starts.",
+    actNothingMonth: "Nothing was recorded this month — the PC was off, or it is from before nestwatch's history starts.",
+    actNoFocusPastDay: "Which apps he used on this day wasn't recorded.",
+    actNoFocusWeek: "Which apps he used this week wasn't recorded.",
+    actNoFocusMonth: "Which apps he used this month wasn't recorded.",
+    actNewDay: "New on this day: {}",
+    actNewWeek: "New this week: {}",
+    actNewMonth: "New this month: {}",
+    actOneApp: "1 app",
+    actNApps: "{} apps",
+    actNAppsShowing: "{} apps, showing the {} most used",
+    actQuietDay: "Checked — nothing new on this day, against {} of history",
+    actQuietWeek: "Checked — nothing new this week, against {} of history",
+    actQuietMonth: "Checked — nothing new this month, against {} of history",
+    actOneEarlierDay: "1 earlier day",
+    actNEarlierDays: "{} earlier days",
+    actFirstSeenAgainst: "Compared against {} of history",
+    actFirstSeenStopped: "New-app detection has stopped working: too many different program names to compare against. Ordinary use does not reach that, so it is worth looking at what has been running on this PC.",
+    // The Activity card's page text.
+    activity: "Activity",
+    actPeriodChoice: "Show a day, a week or a month",
+    actDay: "Day",
+    actWeek: "Week",
+    actMonth: "Month",
+    actPrevious: "Previous period",
+    actNext: "Next period",
+    actToday: "Today",
+    actDownloadTitle: "Download every day this install still holds, as a JSON file",
+    actHoursChart: "Minutes of screen time in each hour of this day",
+    actNoHours: "This day was recorded before nestwatch kept hours, so there is no hour-by-hour chart.",
+    actDaysChart: "Screen time per day; choose a day to open it",
+    actSeeItsWeek: "See its week",
+    actShowEveryApp: "Show all apps",
+    actAppsHeading: "Apps ({})",
+    actHowToRead: "Each bar is the time that counted toward the daily limit. Its colours show which app was in front while someone was at the keyboard; the other apps, and time with no app in front, are Other. Choose a bar to open that day, or an app to see it on its own.",
   },
   nl: {
     signInToContinue: "Meld je aan om verder te gaan",
@@ -491,9 +585,7 @@ const UI = {
     takeBackTodaysExtra: "Extra tijd van vandaag voor {} terugnemen",
     perAppUsageToday: "Gebruik per app vandaag",
     noFocusFiguresTodayTime: "Vandaag geen focuscijfers. De tijd voor elke app wordt gemeten door een helper in de sessie van je kind — draait die niet, dan blijft dit leeg, ook op een drukke dag. Hij herstart zichzelf binnen ongeveer een halve minuut; blijft dit later leeg, dan kan de helper helemaal niet starten.",
-    inFrontToday: "Op de voorgrond vandaag",
-    timeEachAppSpentAs: "De tijd die elke app als voorste venster doorbracht terwijl er ook echt iemand achter het toetsenbord zat. Anders dan de cijfers hierboven, die een app tellen vanaf het moment dat hij start — een spel dat achter een huiswerkvenster draait, gebruikt zijn limiet gewoon op.",
-    inTheBrowserToday: "In de browser vandaag",
+    noFocusFiguresTodayLimits: "Vandaag geen focuscijfers. Groeps- en *-limieten tellen webpagina's via een helper in de sessie van je kind — draait die niet, dan ontbreken de pagina's die hij bezocht.",
     theTitleEachPageGave: "De titel die elke pagina zichzelf gaf, nooit het adres en nooit een browsegeschiedenis. Een spelletjessite krijgt een label als de titel er een noemt; een hernoemd tabblad of een site die niet op de lijst staat krijgt er simpelweg geen — geen label betekent dus niet dat er niets gespeeld is.",
     appGroupsToday: "Appgroepen vandaag",
     pausedScreenTimeBlockedApps: "Gepauzeerd — schermtijd, geblokkeerde apps en limieten per app worden niet gehandhaafd, en er wordt niets vastgelegd zolang dit uitstaat (bedtijd geldt nog wel).",
@@ -615,21 +707,11 @@ const UI = {
     event: "Gebeurtenis",
     source: "Bron",
     noEventsYet: "Nog geen gebeurtenissen",
-    screenTime: "Schermtijd",
     download: "Downloaden",
     enforcementMayNotHaveBeen: "⚠ Handhaving draaide mogelijk niet — dagen hieronder kunnen ontbreken in plaats van rustig zijn.",
-    total: "Totaal",
-    dailyAverage: "Gemiddelde per dag",
-    measuredDays: "Gemeten dagen",
     historyFrom: "Geschiedenis vanaf",
-    showLatestInstead: "Toon in plaats daarvan de nieuwste",
     dayByDayNewestFirst: "Dag voor dag (nieuwste eerst)",
     date: "Datum",
-    whenThePcWasIn: "Wanneer de pc vandaag in gebruik was",
-    localTime: "lokale tijd",
-    nothingRecordedForThisDay: "Niets vastgelegd voor deze dag.",
-    focused: "op de voorgrond",
-    minutes2: "minuten",
     inTheBrowser: "In de browser",
     usageHistory: "Gebruiksgeschiedenis",
     screenTimeAndEnforcementEvents: "Schermtijd- en handhavingsgebeurtenissen, nieuwste eerst.",
@@ -732,6 +814,73 @@ const UI = {
     tConfirmTakeBackCloses: "Extra tijd van vandaag terugnemen sluit {} nu: vandaag {} min gebruikt, tegen de gewone {} min. Toch terugnemen?",
     tCodeWorth: "Code {} = {} min",
     tChildPageIsNow: "De pagina van je kind is nu {}.",
+    // The Activity card (Day / Week / Month).
+    tFailedLoadScreenTime: "Kon het activiteitenoverzicht niet laden",
+    actOther: "Overig",
+    actAppsNotRecorded: "Apps niet vastgelegd",
+    actNotMeasured: "Niet gemeten",
+    actLimitLine: "Daglimiet",
+    actOverLimit: "Over de limiet",
+    actBarNotMeasured: "{}: niet gemeten — de pc stond uit of nestwatch draaide niet",
+    actBarAppsNotRecorded: "{}: welke apps hij gebruikte, is niet vastgelegd",
+    actBarApp: "{}, {}",
+    actBarDay: "{}: {}",
+    actBarOfLimit: "{} van de limiet van {}",
+    actBarOverLimit: "{} van de limiet van {} — over de limiet",
+    actWithNoApps: "{} — welke apps hij gebruikte, is niet vastgelegd",
+    actLessDay: "{}% minder dan de dag ervoor",
+    actLessWeek: "{}% minder per dag dan de week ervoor",
+    actLessMonth: "{}% minder per dag dan de maand ervoor",
+    actMoreDay: "{}% meer dan de dag ervoor",
+    actMoreWeek: "{}% meer per dag dan de week ervoor",
+    actMoreMonth: "{}% meer per dag dan de maand ervoor",
+    actSameDay: "Evenveel als de dag ervoor",
+    actSameWeek: "Hetzelfde daggemiddelde als de week ervoor",
+    actSameMonth: "Hetzelfde daggemiddelde als de maand ervoor",
+    actTotal: "Totaal {}",
+    actDailyAvg: "Daggemiddelde {}",
+    actShowAllApps: "Alle {} tonen",
+    actAppNotUsed: "Niet gebruikt in deze periode",
+    actAppNoUseRecorded: "Geen gebruik vastgelegd in deze periode",
+    actAppTotal: "{} in totaal",
+    actAppTotalAvg: "{} in totaal, gemiddeld {} per dag",
+    actOpenTime: "Telde mee voor de limiet: {}",
+    actNothingDay: "Op deze dag is niets vastgelegd — de pc stond uit, of de dag ligt vóór het begin van de geschiedenis van nestwatch.",
+    actNothingWeek: "Deze week is niets vastgelegd — de pc stond uit, of de week ligt vóór het begin van de geschiedenis van nestwatch.",
+    actNothingMonth: "Deze maand is niets vastgelegd — de pc stond uit, of de maand ligt vóór het begin van de geschiedenis van nestwatch.",
+    actNoFocusPastDay: "Welke apps hij op deze dag gebruikte, is niet vastgelegd.",
+    actNoFocusWeek: "Welke apps hij deze week gebruikte, is niet vastgelegd.",
+    actNoFocusMonth: "Welke apps hij deze maand gebruikte, is niet vastgelegd.",
+    actNewDay: "Nieuw op deze dag: {}",
+    actNewWeek: "Nieuw deze week: {}",
+    actNewMonth: "Nieuw deze maand: {}",
+    actOneApp: "1 app",
+    actNApps: "{} apps",
+    actNAppsShowing: "{} apps, de {} meest gebruikte staan hier",
+    actQuietDay: "Gecontroleerd — niets nieuws op deze dag, vergeleken met {}",
+    actQuietWeek: "Gecontroleerd — niets nieuws deze week, vergeleken met {}",
+    actQuietMonth: "Gecontroleerd — niets nieuws deze maand, vergeleken met {}",
+    actOneEarlierDay: "1 eerdere dag",
+    actNEarlierDays: "{} eerdere dagen",
+    actFirstSeenAgainst: "Vergeleken met {}",
+    actFirstSeenStopped: "Het herkennen van nieuwe apps werkt niet meer: er zijn te veel verschillende programmanamen om mee te vergelijken. Gewoon gebruik komt daar niet aan, dus kijk even wat er op deze pc heeft gedraaid.",
+    // The Activity card's page text.
+    activity: "Activiteit",
+    actPeriodChoice: "Toon een dag, een week of een maand",
+    actDay: "Dag",
+    actWeek: "Week",
+    actMonth: "Maand",
+    actPrevious: "Vorige periode",
+    actNext: "Volgende periode",
+    actToday: "Vandaag",
+    actDownloadTitle: "Download elke dag die deze installatie nog bewaart, als JSON-bestand",
+    actHoursChart: "Minuten schermtijd per uur van deze dag",
+    actNoHours: "Deze dag is vastgelegd voordat nestwatch uren bijhield, dus er is geen grafiek per uur.",
+    actDaysChart: "Schermtijd per dag; kies een dag om die te openen",
+    actSeeItsWeek: "Bekijk de week",
+    actShowEveryApp: "Alle apps tonen",
+    actAppsHeading: "Apps ({})",
+    actHowToRead: "Elke balk is de tijd die meetelde voor de daglimiet. De kleuren tonen welke app op de voorgrond stond terwijl er iemand achter het toetsenbord zat; de overige apps, en tijd zonder app op de voorgrond, vallen onder Overig. Kies een balk om die dag te openen, of een app om alleen die te zien.",
   },
   tr: {
     signInToContinue: "Devam etmek için giriş yapın",
@@ -797,9 +946,7 @@ const UI = {
     takeBackTodaysExtra: "{} için bugünkü ek süreyi geri al",
     perAppUsageToday: "Bugün uygulama başına kullanım",
     noFocusFiguresTodayTime: "Bugün odak verisi yok. Her uygulamanın önde geçirdiği süre, çocuğunuzun kendi oturumunda çalışan bir yardımcı tarafından ölçülür — o çalışmıyorsa yoğun bir günde bile burası boş kalır. Yaklaşık yarım dakika içinde kendini yeniden başlatır; daha sonra da boşsa yardımcı hiç başlayamıyor demektir.",
-    inFrontToday: "Bugün önde olan",
-    timeEachAppSpentAs: "Her uygulamanın, klavye başında gerçekten biri varken önde geçirdiği süre. Yukarıdaki rakamlardan farklıdır: onlar bir uygulamayı başladığı andan itibaren sayar — ödev penceresinin arkasında açık kalan bir oyun da sınırını harcamaya devam eder.",
-    inTheBrowserToday: "Bugün tarayıcıda",
+    noFocusFiguresTodayLimits: "Bugün odak verisi yok. Grup ve * sınırları web sayfalarını çocuğunuzun kendi oturumunda çalışan bir yardımcıyla sayar — o çalışmıyorsa ziyaret ettiği sayfalar bu sınırlarda eksik kalır.",
     theTitleEachPageGave: "Her sayfanın kendine verdiği başlık; adresi değil ve hiçbir zaman gezinme geçmişi değil. Başlığında geçiyorsa bir oyun sitesi etiketlenir; adı değiştirilmiş bir sekme ya da listede olmayan bir site etiketlenmez — yani etiket olmaması hiçbir şey oynanmadığı anlamına gelmez.",
     appGroupsToday: "Bugün uygulama grupları",
     pausedScreenTimeBlockedApps: "Duraklatıldı — ekran süresi, engellenen uygulamalar ve uygulama başına sınırlar uygulanmıyor ve kapalı kaldığı sürece hiçbir şey kaydedilmiyor (yatma vakti yine de geçerli).",
@@ -921,21 +1068,11 @@ const UI = {
     event: "Olay",
     source: "Kaynak",
     noEventsYet: "Henüz olay yok",
-    screenTime: "Ekran süresi",
     download: "İndir",
     enforcementMayNotHaveBeen: "⚠ Uygulama çalışmıyor olabilir — aşağıdaki günler sakin değil, eksik olabilir.",
-    total: "Toplam",
-    dailyAverage: "Günlük ortalama",
-    measuredDays: "Ölçülen günler",
     historyFrom: "Şu tarihten itibaren geçmiş",
-    showLatestInstead: "Bunun yerine en yenileri göster",
     dayByDayNewestFirst: "Gün gün (en yeni önce)",
     date: "Tarih",
-    whenThePcWasIn: "Bugün bilgisayarın kullanıldığı saatler",
-    localTime: "yerel saat",
-    nothingRecordedForThisDay: "Bu gün için kayıt yok.",
-    focused: "önde",
-    minutes2: "dakika",
     inTheBrowser: "Tarayıcıda",
     usageHistory: "Kullanım geçmişi",
     screenTimeAndEnforcementEvents: "Ekran süresi ve uygulama olayları, en yenisi önce.",
@@ -1038,6 +1175,73 @@ const UI = {
     tConfirmTakeBackCloses: "Bugünkü ek süreyi geri almak {} uygulamasını şimdi kapatır: bugün {} dk kullanıldı, normal sınır {} dk. Yine de geri alınsın mı?",
     tCodeWorth: "Kod {} = {} dk",
     tChildPageIsNow: "Çocuğun sayfası artık {}.",
+    // The Activity card (Day / Week / Month).
+    tFailedLoadScreenTime: "Etkinlik raporu yüklenemedi",
+    actOther: "Diğer",
+    actAppsNotRecorded: "Uygulamalar kaydedilmedi",
+    actNotMeasured: "Ölçülmedi",
+    actLimitLine: "Günlük sınır",
+    actOverLimit: "Sınır aşıldı",
+    actBarNotMeasured: "{}: ölçülmedi — bilgisayar kapalıydı ya da nestwatch çalışmıyordu",
+    actBarAppsNotRecorded: "{}: hangi uygulamaları kullandığı kaydedilmedi",
+    actBarApp: "{}, {}",
+    actBarDay: "{}: {}",
+    actBarOfLimit: "{} (sınır {})",
+    actBarOverLimit: "{} (sınır {}) — sınır aşıldı",
+    actWithNoApps: "{} — hangi uygulamaları kullandığı kaydedilmedi",
+    actLessDay: "Önceki güne göre %{} daha az",
+    actLessWeek: "Önceki haftaya göre günde %{} daha az",
+    actLessMonth: "Önceki aya göre günde %{} daha az",
+    actMoreDay: "Önceki güne göre %{} daha fazla",
+    actMoreWeek: "Önceki haftaya göre günde %{} daha fazla",
+    actMoreMonth: "Önceki aya göre günde %{} daha fazla",
+    actSameDay: "Önceki günle aynı",
+    actSameWeek: "Önceki haftayla aynı günlük ortalama",
+    actSameMonth: "Önceki ayla aynı günlük ortalama",
+    actTotal: "Toplam {}",
+    actDailyAvg: "Günlük ortalama {}",
+    actShowAllApps: "{} uygulamanın tümünü göster",
+    actAppNotUsed: "Bu dönemde kullanılmadı",
+    actAppNoUseRecorded: "Bu dönemde kayıtlı kullanım yok",
+    actAppTotal: "Toplam {}",
+    actAppTotalAvg: "Toplam {}, günde ortalama {}",
+    actOpenTime: "Sınırına sayılan süre: {}",
+    actNothingDay: "Bu gün hiçbir şey kaydedilmedi — bilgisayar kapalıydı ya da bu gün nestwatch geçmişinin başlangıcından önce.",
+    actNothingWeek: "Bu hafta hiçbir şey kaydedilmedi — bilgisayar kapalıydı ya da bu hafta nestwatch geçmişinin başlangıcından önce.",
+    actNothingMonth: "Bu ay hiçbir şey kaydedilmedi — bilgisayar kapalıydı ya da bu ay nestwatch geçmişinin başlangıcından önce.",
+    actNoFocusPastDay: "Bu gün hangi uygulamaları kullandığı kaydedilmedi.",
+    actNoFocusWeek: "Bu hafta hangi uygulamaları kullandığı kaydedilmedi.",
+    actNoFocusMonth: "Bu ay hangi uygulamaları kullandığı kaydedilmedi.",
+    actNewDay: "Bu gün yeni: {}",
+    actNewWeek: "Bu hafta yeni: {}",
+    actNewMonth: "Bu ay yeni: {}",
+    actOneApp: "1 uygulama",
+    actNApps: "{} uygulama",
+    actNAppsShowing: "{} uygulama, en çok kullanılan {} tanesi gösteriliyor",
+    actQuietDay: "Kontrol edildi — bu gün yeni bir şey yok, {} ile karşılaştırıldı",
+    actQuietWeek: "Kontrol edildi — bu hafta yeni bir şey yok, {} ile karşılaştırıldı",
+    actQuietMonth: "Kontrol edildi — bu ay yeni bir şey yok, {} ile karşılaştırıldı",
+    actOneEarlierDay: "önceki 1 gün",
+    actNEarlierDays: "önceki {} gün",
+    actFirstSeenAgainst: "{} ile karşılaştırıldı",
+    actFirstSeenStopped: "Yeni uygulama algılama çalışmayı durdurdu: karşılaştırılacak çok fazla farklı program adı var. Normal kullanımda bu sayıya ulaşılmaz, bu yüzden bu bilgisayarda nelerin çalıştığına bakmaya değer.",
+    // The Activity card's page text.
+    activity: "Etkinlik",
+    actPeriodChoice: "Bir gün, bir hafta ya da bir ay göster",
+    actDay: "Gün",
+    actWeek: "Hafta",
+    actMonth: "Ay",
+    actPrevious: "Önceki dönem",
+    actNext: "Sonraki dönem",
+    actToday: "Bugün",
+    actDownloadTitle: "Bu kurulumun hâlâ sakladığı her günü JSON dosyası olarak indir",
+    actHoursChart: "Bu günün her saatindeki ekran süresi (dakika)",
+    actNoHours: "Bu gün, nestwatch saatleri tutmaya başlamadan önce kaydedildi; bu yüzden saat saat grafik yok.",
+    actDaysChart: "Günlük ekran süresi; açmak için bir gün seçin",
+    actSeeItsWeek: "Haftasını gör",
+    actShowEveryApp: "Tüm uygulamaları göster",
+    actAppsHeading: "Uygulamalar ({})",
+    actHowToRead: "Her çubuk, günlük sınıra sayılan süredir. Renkler, biri klavyenin başındayken hangi uygulamanın önde olduğunu gösterir; diğer uygulamalar ve önde hiçbir uygulamanın olmadığı süre Diğer'e girer. O günü açmak için bir çubuk, yalnızca onu görmek için bir uygulama seçin.",
   },
 };
 // Stryker restore all
@@ -1093,11 +1297,19 @@ const GAME_PORTALS = [
 // duplicated in two places is the same defect `resetSessionData` exists to prevent, one level down.
 function emptyScreentime() {
   return {
+    // `null` until a report has loaded: the card names no period, and the arrows have nothing to
+    // step from.
+    period: null,
+    from: null,
+    to: null,
+    prev_from: null,
+    prev_to: null,
+    includes_today: false,
     days: [],
     total_mins: 0,
     measured_days: 0,
     daily_avg_mins: null,
-    prev_total_mins: null,
+    prev_daily_avg_mins: null,
     change_pct: null,
     app_totals: [],
     focus_totals: [],
@@ -1290,14 +1502,12 @@ function app() {
     loadingUsage: false,
     screentime: emptyScreentime(),
     loadingScreentime: false,
-    // How many completed days the report covers. `/api/screentime?days=N` has always accepted this
-    // and been clamped to 1..=365 server-side; nothing in the interface ever sent it, so every
-    // parent saw exactly thirty days forever.
-    stDays: 30,
-    // The day whose breakdown is pinned, or null to follow the most recent day carrying data.
-    // Selecting is what makes the chart answer the question it invites — "what was that Saturday?"
-    // — which it previously could not.
-    stPinned: null,
+    // The Activity card: which tab, which date in it (`null` is the period holding today), which
+    // app is shown alone (`null` for all of them), and whether the app list is opened past ten.
+    actPeriod: readActPeriod(),
+    actDate: null,
+    actApp: null,
+    actShowAll: false,
     // `null` until an answer arrives, never `[]`. An empty array is a *fact* — the child has asked
     // for nothing — and the card is hidden on it. A failed fetch is not that fact, and the two used
     // to be the same value: on any error the card and its badge both vanished, leaving a dashboard
@@ -1357,8 +1567,10 @@ function app() {
       this.startPolling();
     },
 
-    // Keep the live-changing panels (today's usage + pending requests) fresh without a
-    // manual refresh. Light: two small JSON GETs a minute. Stops itself once logged out.
+    // Keep the live-changing panels (today's usage, pending requests, and the Activity card while
+    // its period holds today) fresh without a manual refresh. Two small JSON GETs a minute, and the
+    // activity report — which reads the history, about 35 ms on the server — only while it can
+    // still change. Stops itself once logged out.
     startPolling() {
       this.stopPolling();
       this._pollTimer = setInterval(() => {
@@ -1366,6 +1578,7 @@ function app() {
         if (document.hidden) return; // skip fetches while the tab is backgrounded
         this.loadToday();
         this.loadTimeRequests();
+        if (this.screentime.includes_today) this.loadScreentime();
       }, this._pollMs);
       this.startEvents();
     },
@@ -2558,6 +2771,9 @@ function app() {
       this.codes = [];
       this.routines = [];
       this.screentime = emptyScreentime();
+      this.actDate = null;
+      this.actApp = null;
+      this.actShowAll = false;
       // The capture's own metadata. `shotUrl` is revoked by the caller (it owns a blob), but these
       // two describe it and would otherwise outlive it — leaving "updated 3s ago" under a picture
       // that has been cleared, or a stale-view warning on the login page.
@@ -3182,10 +3398,17 @@ function app() {
     // "0 min used today" on a dashboard that had never reached the service.
     get isPaused() { return this.today?.enabled === false; },
     get hasPerApp() { return !!this.today?.per_app?.length; },
-    get focusMissing() { return !!this.today?.focus_missing; },
-    get hasFocused() { return !!this.today?.focused?.length; },
-    get hasPages() { return !!this.today?.pages?.length; },
     get hasGroups() { return !!this.today?.groups?.length; },
+
+    // A group or `*` limit is charged from the pages the helper reports as well as the programs, so
+    // with no focus figures today those rows count less than he used. Said on the Today card, under
+    // those rows, and only when one of them is there to be misread.
+    todayFocusNote() {
+      const day = this.today;
+      if (!day || !day.focus_missing) return "";
+      const pages = day.groups.length > 0 || day.per_app.some((a) => a.name.includes("*"));
+      return pages ? this.t("noFocusFiguresTodayLimits") : "";
+    },
     get killTargetName() { return this.killTarget?.name ?? ""; },
     get killTargetPid() { return this.killTarget?.pid ?? ""; },
 
@@ -3244,15 +3467,6 @@ function app() {
       return row.name + ": " + row.used_mins + " of " + row.limit_mins + " minutes";
     },
 
-    stTotalLabel() { return this.screentime.total_mins + " min"; },
-    stAvgLabel() {
-      const a = this.screentime.daily_avg_mins;
-      return a == null ? "—" : a + " min";
-    },
-    stMeasuredLabel() {
-      return this.screentime.measured_days + "/" + this.screentime.days.length;
-    },
-
     // How far back this install can see at all, which is not the same as the window on screen.
     //
     // Shown unconditionally rather than only when history is shorter than the range asked for,
@@ -3268,18 +3482,9 @@ function app() {
       const from = this.screentime.history_from;
       return from ? from : "";
     },
-    stTotalsHeading(what) { return what + " over " + this.stDays + " days"; },
-
-    // Newest first for the table, oldest first for the chart — the same days read in opposite
-    // orders, which is deliberate and explained at the call site.
+    // Newest first for the day list, oldest first for the chart — the same days read in opposite
+    // orders, which is deliberate: the list is read from the top, the chart from the left.
     get stDaysNewestFirst() { return this.screentime.days.slice().reverse(); },
-
-    // `x-for` over a possibly-absent list. The markup cannot say `?? []`, and iterating `undefined`
-    // renders nothing *silently*, which is the failure this whole file keeps being about.
-    stRows(key) {
-      const day = this.stDayFor(key);
-      return (day && day[key]) || [];
-    },
     get timeRequestRows() { return this.timeRequests || []; },
     requestBadgeCount() {
       const n = this.requestCount();
@@ -3528,47 +3733,6 @@ function app() {
       return n === 1 ? "1 request" : `${n} requests`;
     },
 
-    loadScreentime() {
-      return this.loadList(
-        `/api/screentime?days=${this.stDays}`,
-        "screentime",
-        "loadingScreentime",
-        "Failed to load screen-time report",
-      );
-    },
-
-    // Change the window and reload. The pin is dropped because the day it named may not be in the
-    // new window, and a pinned date that is no longer on the chart is a heading pointing at nothing.
-    setStDays(days) {
-      this.stDays = days;
-      this.stPinned = null;
-      return this.loadScreentime();
-    },
-
-    // Pin a day, or unpin it by choosing it again. Toggling on re-click is what makes the chart
-    // usable without a separate clear control for the common case.
-    toggleStDay(date) {
-      this.stPinned = this.stPinned === date ? null : date;
-    },
-
-    // The day a breakdown should show for `key` ("apps" | "focused" | "pages").
-    //
-    // With nothing pinned this is the old behaviour, and the old reasoning holds: each list picks
-    // the most recent day carrying *that* kind of data, independently, because a day can have
-    // running-app figures and no focus figures and rendering an empty focus panel under a date that
-    // does have focus data elsewhere reads as "he looked at nothing" rather than "nothing was
-    // watching".
-    //
-    // With a day pinned, that independence is exactly wrong: the parent asked about one date, and
-    // three panels quietly showing three different dates would answer a question nobody asked. So a
-    // pin overrides all three, and a panel with nothing for that day says so rather than substitute.
-    stDayFor(key) {
-      if (this.stPinned !== null) {
-        return this.screentime.days.find((d) => d.date === this.stPinned) ?? null;
-      }
-      return this.stRecentDayWith(key);
-    },
-
     // Minutes as something a person reads. Over a month a heavy app reaches four digits, and
     // "1847 min" is a number you have to do arithmetic on before it means anything.
     fmtDuration(mins) {
@@ -3579,147 +3743,458 @@ function app() {
       return rest === 0 ? h + " h" : h + " h " + rest + " min";
     },
 
-    // --- today's usage timeline ---------------------------------------------
+    // --- Activity: the Day / Week / Month card -------------------------------------------------
     //
-    // When the machine was actually in use today, as spans on a 24-hour axis. Every figure the
-    // report offers answers *how much*; this is the only one that answers *when*, which is the
-    // question a parent arrives with at 2am.
+    // Which apps he used and for how long, for one calendar day, week or month at a time. The
+    // server builds the report (`screentime::build_report`); everything here is how the card reads
+    // it, and none of it touches a browser API, so all of it is tested in `app.test.js`.
     //
-    // Derived entirely from `session_start` / `session_stop` in `this.usage`, which `loadUsage()`
-    // already fetches on sign-in — no endpoint, no extra request, no new storage.
+    // Two figures meet on each bar and they are not the same measurement. The bar's height is the
+    // day's total — the time the daily limit counted, the number "Today's screen time" shows. Its
+    // colours are on-screen time per app, which comes from a helper running as the child and is
+    // only ever a description of that total. So the colours are fitted inside the height, never the
+    // other way round, and a day the helper did not report on is drawn without colours at all
+    // rather than as one big "Other".
+
+    // The request for the period on screen. No date means "the one holding today", which is what
+    // the server assumes too, so the URL a parent bookmarks keeps meaning "now".
+    loadScreentime() {
+      const date = this.actDate ? "&date=" + this.actDate : "";
+      return this.loadList(
+        "/api/screentime?period=" + this.actPeriod + date,
+        "screentime",
+        "loadingScreentime",
+        this.t("tFailedLoadScreenTime"),
+      );
+    },
+
+    // Choose Day, Week or Month, keeping the date in view: a week stepped back to stays the week
+    // that month is looked up from. Remembered on this device only, the way the language is.
+    setActPeriod(p) {
+      if (!ACT_PERIODS.includes(p)) return Promise.resolve(false);
+      this.actPeriod = p;
+      this.actShowAll = false;
+      try {
+        localStorage.setItem(ACT_KEY, p);
+      } catch {
+        // Not remembered; this visit still shows the tab they chose.
+      }
+      return this.loadScreentime();
+    },
+
+    // Back to the period before, or on to the one after. There is nothing after the period that
+    // holds today, so the step forward stops there rather than asking for a future the server
+    // would answer with today again.
+    actBack() {
+      if (!this.screentime.from) return Promise.resolve(false);
+      this.actDate = this.screentime.prev_from;
+      return this.loadScreentime();
+    },
+
+    actForward() {
+      const st = this.screentime;
+      if (!st.from || st.includes_today) return Promise.resolve(false);
+      this.actDate = actNextDay(st.to);
+      return this.loadScreentime();
+    },
+
+    actGoToday() {
+      this.actDate = null;
+      return this.loadScreentime();
+    },
+
+    // A bar, or a date in the day list, opens that day.
+    actOpenDay(date) {
+      this.actDate = date;
+      return this.setActPeriod("day");
+    },
+
+    // Show one app alone, or every app again by choosing it a second time.
+    toggleActApp(name) {
+      this.actApp = this.actApp === name ? null : name;
+    },
+
+    // One of three already-translated strings, by period. Each key is written out at the call
+    // site, because `every UI key is used` finds keys by reading `this.t("…")` in this file.
     //
-    // **Pairing is the whole difficulty and it must fail safe.** A `session_start` with no stop
-    // before the next start means the enforcer died between them (a crash, an upgrade, `sc stop`)
-    // and the end of that span is genuinely unknowable. Pairing across it would shade a bar from an
-    // afternoon crash through to bedtime and call it use — which is the bug this feature was
-    // blocked on, wearing a different hat. Such a span is marked `unknown` and drawn as a marker
-    // with no width, never as a duration.
-
-    // A Date's LOCAL calendar day, as YYYY-MM-DD. Never `toISOString()`, which is UTC and would
-    // file a 01:00 session under yesterday. Written once because the timeline compares two
-    // independently built day stamps: if one site took the toISOString shortcut they would stop
-    // agreeing and every span would vanish with nothing failing — `dayTimeline` is tested against
-    // a literal `dayISO`, never through the getter that builds one.
-    localDayISO(d) {
-      return d.getFullYear() + "-" +
-        String(d.getMonth() + 1).padStart(2, "0") + "-" +
-        String(d.getDate()).padStart(2, "0");
+    // The period is the report's, not `actPeriod`, here and wherever the card words a figure: the
+    // words then always describe the figures beside them, even while the next request is out.
+    _actPick(day, week, month) {
+      const k = this.screentime.period;
+      return k === "day" ? day : k === "month" ? month : week;
     },
 
-    // Local minutes from midnight, or `null` if the event is not from `dayISO` (or is unparseable).
-    minutesIntoDay(ts, dayISO) {
-      if (!ts) return null;
-      const d = new Date(ts);
-      if (isNaN(d.getTime())) return null;
-      // Compare in local time, because the axis is the parent's day, not UTC's.
-      if (this.localDayISO(d) !== dayISO) return null;
-      return d.getHours() * 60 + d.getMinutes();
+    // The period's four heaviest apps by on-screen time, in the server's order: the apps that get
+    // a colour. A colour follows its app across every bar of the period, so it is chosen once per
+    // period and never per day.
+    get actTopApps() {
+      return this.screentime.focus_totals.slice(0, ACT_TOP_APPS).map((a) => a.name);
     },
 
-    // Spans for `dayISO`. `nowMin` bounds a still-open session so a live one does not run to
-    // midnight. Pure: takes the events rather than reading `this.usage`, so it is testable.
-    dayTimeline(events, dayISO, nowMin) {
-      const rows = [];
-      for (const e of events || []) {
-        if (e.event !== "session_start" && e.event !== "session_stop") continue;
-        const at = this.minutesIntoDay(e.ts, dayISO);
-        if (at === null) continue;
-        rows.push({ at: at, start: e.event === "session_start" });
+    actColourClass(name) {
+      const i = this.actTopApps.indexOf(name);
+      return i < 0 ? "act-pick" : ["act-c1", "act-c2", "act-c3", "act-c4"][i];
+    },
+
+    // The limit line and the over-the-limit marker, named once for the bars and the key. Methods
+    // rather than literals in both places, so `src/web.rs` checks the stylesheet has their rules
+    // and a renamed mark renames its swatch with it.
+    actLimitClass() {
+      return "act-limit";
+    },
+
+    actOverClass() {
+      return "act-over";
+    },
+
+    // A day with screen time and no on-screen figures. Under five minutes the helper may not have
+    // reported yet, which is the same threshold the server uses (`FOCUS_EVIDENCE_SECS`).
+    _actNoFocus(d) {
+      return d.minutes_used >= ACT_FOCUS_EVIDENCE_MINS && !d.focused.length;
+    },
+
+    // The figure a bar stands for: the day's total, or the chosen app's minutes. `null` is "no
+    // figure" — a day not measured, or, for one app, a day without on-screen figures — and never
+    // zero: an app missing from a day the helper did report on is a real 0.
+    _actValue(d) {
+      if (this.actApp === null) return d.minutes_used;
+      if (!d.focused.length) return null;
+      const hit = d.focused.find((a) => a.name === this.actApp);
+      return hit ? hit.minutes : 0;
+    },
+
+    // The tallest thing the chart has to fit: a bar, or a day's limit line, so a limit above every
+    // bar still lands inside the chart.
+    _actPeak() {
+      let peak = 1;
+      for (const d of this.screentime.days) {
+        // `Math.max` reads a `null` figure or limit as 0, which is what an absent one adds.
+        peak = Math.max(peak, this._actValue(d));
+        if (this.actApp === null) peak = Math.max(peak, d.budget);
       }
-      // `/api/usage` is newest-first; spans need oldest-first. Stable, so two events sharing a
-      // minute keep their relative order.
-      rows.sort((a, b) => a.at - b.at);
-
-      const spans = [];
-      let open = null;
-      for (const r of rows) {
-        if (r.start) {
-          // A second start with one already open: the enforcer went away in between and the end of
-          // that span is unknowable. Never stretch it to here.
-          if (open !== null) spans.push({ from: open, to: open, kind: "unknown" });
-          open = r.at;
-        } else if (open !== null) {
-          spans.push({ from: open, to: r.at, kind: "use" });
-          open = null;
-        }
-        // A stop with nothing open is discarded: it belongs to a session that began yesterday, and
-        // this axis is one day wide.
-      }
-      if (open !== null) spans.push({ from: open, to: Math.max(open, nowMin), kind: "live" });
-      return spans;
+      return peak;
     },
 
-    // The spans for today, ready to render.
-    get todayTimeline() {
-      const d = new Date();
-      return this.dayTimeline(this.usage, this.localDayISO(d), d.getHours() * 60 + d.getMinutes());
-    },
-
-    // Percent-of-day geometry, so the markup needs no arithmetic (and no template literal, which
-    // the CSP build cannot parse in an attribute).
-    spanStyle(s) {
-      const left = (s.from / 1440) * 100;
-      // Every span gets a hairline floor: a single minute is 0.07% of the axis and an unknown-end
-      // marker is 0%, and both would be invisible. `unknown` needs no branch of its own —
-      // `dayTimeline` builds it with `from === to`, which this floor already covers.
-      const width = Math.max(0.4, ((s.to - s.from) / 1440) * 100);
-      return "left:" + left.toFixed(3) + "%;width:" + width.toFixed(3) + "%";
-    },
-
-    // Colour is **reinforcement here, never the carrier.** Measured in Chrome on the dark theme:
-    // `bg-primary` (159,232,141) against `bg-success` (98,239,189) is a contrast ratio of **1.01**
-    // — identical luminance differing only in hue, and green-against-teal is the textbook
-    // deuteranopia confusion pair. `bg-warning` sits at 1.04 against primary, no better. A reader
-    // who cannot separate those hues would have had nothing at all to go on.
+    // A bar's colours, bottom to top: the top apps in their order, then "Other" — the rest of the
+    // apps and the time no app was in front. Percentages of the bar, so they sum to 100.
     //
-    // So each kind is distinguishable by **shape** before colour is considered:
-    //   * `unknown` is a hairline, because its duration is unknown rather than short — see
-    //     `spanStyle`, which gives it no width on purpose.
-    //   * `live` carries a ring, the same device the screen-time chart already uses to mark a
-    //     pinned day.
-    //   * `use` is a plain filled bar.
-    // Every span also carries a `title` and a line in the visually-hidden list beside the chart.
-    spanClass(s) {
-      if (s.kind === "unknown") return "bg-warning";
-      if (s.kind === "live") return "bg-success ring-2 ring-inset ring-base-content";
-      return "bg-primary";
+    // On-screen time can exceed the total: the helper and the enforcer count on separate clocks,
+    // and the helper's figures are the child's to influence. The apps are then scaled down to fit
+    // rather than drawn past the top of a bar whose height is the number the limit counted.
+    actSegments(d) {
+      if (this._actValue(d) == null) return [];
+      if (this.actApp !== null) return [{ name: this.actApp, pct: 100, cls: this.actColourClass(this.actApp) }];
+      if (this._actNoFocus(d)) return [];
+      const total = d.minutes_used;
+      const focused = d.focused;
+      const top = this.actTopApps.map((name) => {
+        const hit = focused.find((a) => a.name === name);
+        return { name, minutes: hit ? hit.minutes : 0 };
+      });
+      const sum = top.reduce((n, a) => n + a.minutes, 0);
+      // Stryker disable next-line EqualityOperator: at `sum === total` both sides give 1.
+      const scale = sum > total ? total / sum : 1;
+      const pct = (m) => (total > 0 ? (m / total) * 100 : 0);
+      const segs = top.map((a) => ({ name: a.name, pct: pct(a.minutes * scale), cls: this.actColourClass(a.name) }));
+      segs.push({ name: null, pct: pct(total - sum * scale), cls: "act-other" });
+      return segs;
     },
 
-    // Read aloud, and on hover. An unknown end must say so rather than implying a duration.
-    spanLabel(s) {
-      const hhmm = (m) => String(Math.floor(m / 60)).padStart(2, "0") + ":" +
-                          String(m % 60).padStart(2, "0");
-      if (s.kind === "unknown") {
-        return "In use from " + hhmm(s.from) + " — end unknown, the service stopped";
+    // Bar height as a percentage of the chart. The floors are the old chart's, for its reasons: a
+    // measured zero keeps a mark you can point at and hover, distinct from the hatch of a day with
+    // no figure, and a small day does not round away beside a large one.
+    actBarPct(d) {
+      const v = this._actValue(d);
+      if (v == null) return 100;
+      if (v === 0) return 3;
+      return Math.max(4, Math.round((v / this._actPeak()) * 100));
+    },
+
+    actBarStyle(d) {
+      return "height: " + this.actBarPct(d) + "%";
+    },
+
+    actSegmentStyle(s) {
+      return "height: " + s.pct + "%";
+    },
+
+    // On top of its bar, with a hair of space, so it reads as a mark above the day and not as part
+    // of the bar.
+    actOverStyle(d) {
+      return "bottom: calc(" + this.actBarPct(d) + "% + 2px)";
+    },
+
+    // Under each bar: the weekday in a week, and every seventh day's date in a month, which is as
+    // many as fit under thirty-one narrow bars on a phone.
+    actBarCaption(d) {
+      if (this.screentime.period === "week") return this._actFormat(d.date, { weekday: "narrow" });
+      const day = actUtcDate(d.date).getUTCDate();
+      return (day - 1) % 7 === 0 ? String(day) : "";
+    },
+
+    // Where the dashed limit line sits, or `null` for no line: no limit that day, or one app on
+    // screen, whose minutes the daily limit does not describe.
+    actBudgetPct(d) {
+      if (this.actApp !== null || !(d.budget > 0)) return null;
+      return Math.min(100, Math.round((d.budget / this._actPeak()) * 100));
+    },
+
+    actBudgetStyle(d) {
+      return "bottom: " + this.actBudgetPct(d) + "%";
+    },
+
+    // Over the limit is drawn as a marker above the bar, a shape, because colour names apps now.
+    actOverLimit(d) {
+      return this.actApp === null && !!d.over_budget;
+    },
+
+    // The bar's own fill, under its segments: neutral for an ordinary day (so a measured zero and
+    // the space above the apps show), plain neutral with a dashed edge for a day without app
+    // figures, and the hatch for a day with no figure at all.
+    actBarClass(d) {
+      if (this._actValue(d) == null) return "st-nodata";
+      if (this._actNoFocus(d)) return "act-nofocus";
+      return "act-other";
+    },
+
+    // What a bar says to a screen reader and on hover: its day, then its figure. Every state the
+    // chart draws is in words here, so no colour or texture carries meaning alone.
+    actBarLabel(d) {
+      const day = this.actDayName(d.date);
+      if (d.minutes_used == null) return this.tf("actBarNotMeasured", day);
+      // Past the line above, only a chosen app can lack a figure: with none chosen the value is
+      // the day's own minutes.
+      if (this._actValue(d) == null) return this.tf("actBarAppsNotRecorded", day);
+      return this.tf("actBarDay", day, this.actDayFigure(d));
+    },
+
+    // A day's figure in words: the bar's own phrasing without its date, which is what the day list
+    // shows beside the date it already has. A day with no figure gets the key's short name, since
+    // the list repeats it on every such row.
+    actDayFigure(d) {
+      if (d.minutes_used == null) return this.t("actNotMeasured");
+      if (this.actApp !== null) {
+        const v = this._actValue(d);
+        if (v == null) return this.t("actAppsNotRecorded");
+        return this.tf("actBarApp", this.appLabel(this.actApp), this.fmtDuration(v));
       }
-      if (s.kind === "live") return "In use from " + hhmm(s.from) + ", still on";
-      return "In use " + hhmm(s.from) + " to " + hhmm(s.to);
+      const used = this.fmtDuration(d.minutes_used);
+      const limit = d.budget > 0 ? this.fmtDuration(d.budget) : "";
+      const text = d.over_budget && limit
+        ? this.tf("actBarOverLimit", used, limit)
+        : limit ? this.tf("actBarOfLimit", used, limit) : used;
+      return this._actNoFocus(d) ? this.tf("actWithNoApps", text) : text;
     },
 
-    // Six labelled ticks — every four hours. More would not fit on a phone.
-    get dayTicks() {
-      const out = [];
-      for (let h = 0; h < 24; h += 4) {
-        out.push({ h: h, label: String(h).padStart(2, "0") + ":00", pct: (h / 24) * 100 });
+    // The chart's key. An app's swatch comes from `actColourClass`, the rule `actSegments` paints
+    // with; the day states name the classes `actBarClass` returns, and the two marks theirs. The
+    // old chart's key went wrong by spelling its classes out in the markup, so a restyled bar left
+    // its swatch behind; here "the key is the bars' own classes" is a test that compares the two
+    // over a week holding every state.
+    get actLegend() {
+      const one = this.actApp !== null;
+      const key = (one ? [this.actApp] : this.actTopApps).map((name) => ({
+        label: this.appLabel(name),
+        cls: this.actColourClass(name),
+      }));
+      if (!one) {
+        key.push({ label: this.t("actOther"), cls: "act-other" });
+        key.push({ label: this.t("actAppsNotRecorded"), cls: "act-nofocus" });
       }
-      return out;
+      key.push({ label: this.t("actNotMeasured"), cls: "st-nodata" });
+      const days = this.screentime.days;
+      if (!one && days.some((d) => d.budget > 0)) key.push({ label: this.t("actLimitLine"), cls: this.actLimitClass() });
+      if (!one && days.some((d) => d.over_budget)) key.push({ label: this.t("actOverLimit"), cls: this.actOverClass() });
+      return key;
     },
 
-    // A key, because three encoded colours without one is a puzzle. Only the kinds actually
-    // present are listed — a legend naming states the day does not contain is its own noise.
-    get timelineKey() {
-      const kinds = {};
-      for (const s of this.todayTimeline) kinds[s.kind] = true;
-      const all = [
-        { kind: "use", label: "In use" },
-        { kind: "live", label: "In use now" },
-        { kind: "unknown", label: "End unknown — the service stopped" },
-      ];
-      return all.filter((k) => kinds[k.kind]);
+    // The days of a running week or month that have not happened yet, each an empty slot after the
+    // bars. The server sends a period's days up to today, or to its end once it is over, so only a
+    // running period stops short of `to`; drawn as sent, a bar's width would say how far into the
+    // period it is, and the chart would change shape every morning. Bounded by a month's length,
+    // so a damaged `to` cannot run away.
+    get actComing() {
+      const st = this.screentime;
+      const days = st.days;
+      if (!days.length) return [];
+      const coming = [];
+      let date = days[days.length - 1].date;
+      while (coming.length < 31) {
+        date = actNextDay(date);
+        if (date > st.to) break;
+        coming.push({ date });
+      }
+      return coming;
     },
 
-    tickStyle(t) {
-      return "left:" + t.pct.toFixed(3) + "%";
+    // The Day tab's chart: minutes in each hour. `null` — not 24 zeroes — for a day recorded before
+    // hours were, which the card says in words instead of drawing an empty chart.
+    get actHours() {
+      const st = this.screentime;
+      if (st.period !== "day") return null;
+      const d = st.days[0];
+      if (!d || !Array.isArray(d.hours)) return null;
+      const peak = Math.max(1, ...d.hours);
+      return d.hours.map((minutes, h) => ({ h, minutes, pct: Math.round((minutes / peak) * 100) }));
+    },
+
+    actHourStyle(x) {
+      return "height: " + (x.minutes > 0 ? Math.max(4, x.pct) : 0) + "%";
+    },
+
+    // "20:00–21:00: 45 min". Clock times and a duration, which read the same in every language.
+    actHourLabel(x) {
+      const hh = (h) => String(h % 24).padStart(2, "0") + ":00";
+      return hh(x.h) + "–" + hh(x.h + 1) + ": " + this.fmtDuration(x.minutes);
+    },
+
+    // Every app with on-screen time in the period, heaviest first, each with a bar relative to the
+    // heaviest. The first ten, until the parent asks for all; the colour is the one the app wears
+    // in the chart, and empty for an app that has none.
+    get actApps() {
+      const all = this.screentime.focus_totals;
+      const peak = Math.max(1, ...all.map((a) => a.minutes));
+      const rows = this.actShowAll ? all : all.slice(0, ACT_LIST_ROWS);
+      return rows.map((a, i) => ({
+        name: a.name,
+        minutes: a.minutes,
+        pct: Math.round((a.minutes / peak) * 100),
+        cls: i < ACT_TOP_APPS ? this.actColourClass(a.name) : "",
+      }));
+    },
+
+    get actAppCount() {
+      return this.screentime.focus_totals.length;
+    },
+
+    get actHasMore() {
+      return !this.actShowAll && this.actAppCount > ACT_LIST_ROWS;
+    },
+
+    actAppsHeading() {
+      return this.tf("actAppsHeading", this.actAppCount);
+    },
+
+    actAppBarStyle(a) {
+      return "width: " + Math.max(1, a.pct) + "%";
+    },
+
+    actShowAllLabel() {
+      return this.tf("actShowAllApps", this.actAppCount);
+    },
+
+    // The chosen app, day by day: its minutes, 0 on a day the helper reported without it, and
+    // `null` where there are no figures.
+    actAppDays() {
+      return this.screentime.days.map((d) => ({ date: d.date, today: d.today, minutes: this._actValue(d) }));
+    },
+
+    // The chosen app's total, and its average over the finished days that have figures. Today is
+    // left out of the average for the reason the server leaves it out of its own: half a day would
+    // drag it down every morning. "Not used" is a claim about every day of the period, so a day
+    // without figures for it — the PC off, or the helper silent — leaves only "no use recorded".
+    actAppSummary() {
+      const days = this.actAppDays();
+      const known = days.filter((x) => x.minutes != null);
+      const total = known.reduce((n, x) => n + x.minutes, 0);
+      if (total === 0) return known.length === days.length ? this.t("actAppNotUsed") : this.t("actAppNoUseRecorded");
+      const done = known.filter((x) => !x.today);
+      if (this.screentime.period === "day" || !done.length) return this.tf("actAppTotal", this.fmtDuration(total));
+      const avg = Math.round(done.reduce((n, x) => n + x.minutes, 0) / done.length);
+      return this.tf("actAppTotalAvg", this.fmtDuration(total), this.fmtDuration(avg));
+    },
+
+    // How long an app was open, for an app with a limit: the figure its limit counted, which is
+    // not its on-screen time. `null` for an app without a limit, whose open time is not recorded.
+    actOpenTime(name) {
+      const hit = this.screentime.app_totals.find((a) => a.name === name);
+      return hit ? hit.minutes : null;
+    },
+
+    actOpenTimeLabel(name) {
+      const v = this.actOpenTime(name);
+      return v == null ? "" : this.tf("actOpenTime", this.fmtDuration(v));
+    },
+
+    // A period with no measured day at all: the PC was off throughout, or the period is from before
+    // this install's history. Empty before anything has loaded, which is not the same claim.
+    actEmptyNote() {
+      const st = this.screentime;
+      if (!st.days.length || st.measured_days > 0) return "";
+      return this._actPick(this.t("actNothingDay"), this.t("actNothingWeek"), this.t("actNothingMonth"));
+    },
+
+    // A period with screen time and no app figures at all, which leaves the app list empty: this
+    // says why. For today the helper can still be put right, so the note says what it is; for an
+    // earlier day, week or month the cause is not knowable any more. A period with some figures
+    // says it bar by bar instead, in each outlined bar's label and the key.
+    actNoFocusNote() {
+      const st = this.screentime;
+      if (st.focus_totals.length || !st.days.some((d) => this._actNoFocus(d))) return "";
+      const day = st.days[0].today ? this.t("noFocusFiguresTodayTime") : this.t("actNoFocusPastDay");
+      return this._actPick(day, this.t("actNoFocusWeek"), this.t("actNoFocusMonth"));
+    },
+
+    _actLocale() {
+      return this.lang === "en" ? "en-GB" : this.lang;
+    },
+
+    // A `YYYY-MM-DD` date in the dashboard's language. Read as UTC and written as UTC, so the
+    // calendar day the server named is the one shown, whatever this device's time zone.
+    _actFormat(iso, opts) {
+      try {
+        return new Intl.DateTimeFormat(this._actLocale(), { timeZone: "UTC", ...opts }).format(actUtcDate(iso));
+      } catch {
+        return String(iso);
+      }
+    },
+
+    actDayName(iso) {
+      return this._actFormat(iso, { weekday: "short", day: "numeric", month: "short" });
+    },
+
+    // The period's name: "Monday 7 December 2026", "30 November – 6 December 2026",
+    // "December 2026". Empty until a report has loaded.
+    actTitle() {
+      const st = this.screentime;
+      if (!st.from) return "";
+      if (st.period === "day") {
+        return this._actFormat(st.from, { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+      }
+      if (st.period === "month") return this._actFormat(st.from, { month: "long", year: "numeric" });
+      try {
+        return new Intl.DateTimeFormat(this._actLocale(), {
+          timeZone: "UTC", day: "numeric", month: "long", year: "numeric",
+        }).formatRange(actUtcDate(st.from), actUtcDate(st.to));
+      } catch {
+        return st.from + " – " + st.to;
+      }
+    },
+
+    // Nothing at all when no day was measured: "Total 0 min" beside "nothing was recorded" would be
+    // an absent day summed as zero. A measured day nobody used the PC is a real zero, and says so.
+    actTotalLabel() {
+      if (this.screentime.measured_days === 0) return "";
+      return this.tf("actTotal", this.fmtDuration(this.screentime.total_mins));
+    },
+
+    // The average of the finished days. Nothing for a single day, whose average is itself.
+    actAvgLabel() {
+      const a = this.screentime.daily_avg_mins;
+      if (a == null || this.screentime.period === "day") return "";
+      return this.tf("actDailyAvg", this.fmtDuration(a));
+    },
+
+    // The change in the daily average against the period before. Averages rather than totals: a
+    // month has more days than the month before it, and the current period is not over yet. Says
+    // nothing without a baseline, rather than "no change".
+    actChangeLabel() {
+      const c = this.screentime.change_pct;
+      if (c == null) return "";
+      const n = Math.abs(c);
+      if (c < 0) return this._actPick(this.tf("actLessDay", n), this.tf("actLessWeek", n), this.tf("actLessMonth", n));
+      if (c > 0) return this._actPick(this.tf("actMoreDay", n), this.tf("actMoreWeek", n), this.tf("actMoreMonth", n));
+      return this._actPick(this.t("actSameDay"), this.t("actSameWeek"), this.t("actSameMonth"));
     },
 
     // --- first-seen notice -------------------------------------------------
@@ -3766,43 +4241,40 @@ function app() {
     // because both sentences render on the same card, so a wording or pluralisation change to one
     // copy would have left the card phrasing one fact two ways, with nothing comparing them.
     _baselineDaysPhrase(fs) {
-      return fs.baseline_days === 1 ? "1 earlier day" : fs.baseline_days + " earlier days";
+      return fs.baseline_days === 1 ? this.t("actOneEarlierDay") : this.tf("actNEarlierDays", fs.baseline_days);
     },
 
     firstSeenQuietNote() {
       const fs = this.firstSeen;
       if (!fs) return "";
-      return "Checked — nothing new today, against " + this._baselineDaysPhrase(fs) + " of history";
+      const days = this._baselineDaysPhrase(fs);
+      return this._actPick(this.tf("actQuietDay", days), this.tf("actQuietWeek", days), this.tf("actQuietMonth", days));
     },
 
     // Says what stopped and what to do, not just that something is wrong. The cause is worth
     // naming: reaching this takes thousands of distinct program names, which ordinary use does not
     // produce.
     firstSeenStoppedNote() {
-      return (
-        "New-app detection has stopped working: too many different program names to compare " +
-        "against. Ordinary use does not reach that, so it is worth looking at what has been " +
-        "running on this PC."
-      );
+      return this.t("actFirstSeenStopped");
     },
 
     // The claim's strength, stated rather than implied. See `_baselineDaysPhrase`.
     firstSeenNote() {
       const fs = this.firstSeen;
       if (!fs) return "";
-      return "First seen " + fs.date + ", against " + this._baselineDaysPhrase(fs) + " of history";
+      return this.tf("actFirstSeenAgainst", this._baselineDaysPhrase(fs));
     },
 
-    // Named separately from the list because the count can exceed what is shown.
+    // Named separately from the list because the count can exceed what is shown. "New" is new in
+    // the period on screen, against everything held before it, so the heading names the period.
     firstSeenHeading() {
       const fs = this.firstSeen;
       if (!fs) return "";
       const n = fs.count;
-      const noun = n === 1 ? "app" : "apps";
-      if (n > fs.apps.length) {
-        return n + " new " + noun + ", showing the " + fs.apps.length + " most used";
-      }
-      return n + " new " + noun;
+      const what = n > fs.apps.length
+        ? this.tf("actNAppsShowing", n, fs.apps.length)
+        : n === 1 ? this.t("actOneApp") : this.tf("actNApps", n);
+      return this._actPick(this.tf("actNewDay", what), this.tf("actNewWeek", what), this.tf("actNewMonth", what));
     },
 
     // Which game portal a page title names, or "" if none is recognised.
@@ -3869,26 +4341,6 @@ function app() {
       const hit = known[String(name).toLowerCase()];
       if (hit) return hit;
       return String(name).replace(/\.exe$/i, "");
-    },
-
-    // The heading over a breakdown, which has to say *why* it is showing the date it shows.
-    //
-    // Unpinned, each panel independently picks the newest day carrying its own kind of data, so the
-    // date needs the qualifier — three panels can legitimately name three different days. Pinned,
-    // they all show the chosen day and the qualifier would be a lie.
-    stHeading(key) {
-      const d = this.stDayFor(key);
-      if (!d) return "";
-      const what =
-        key === "apps" ? "Apps running" : key === "focused" ? "Time in front" : "In the browser";
-      if (this.stPinned !== null) return what + " — " + d.date;
-      return what + " — most recent day with data (" + d.date + ")";
-    },
-
-    // Whether a breakdown has anything to show for the day in view.
-    stDayHas(key) {
-      const d = this.stDayFor(key);
-      return !!(d && d[key] && d[key].length);
     },
 
     curfewUntilLabel() {
@@ -4118,98 +4570,6 @@ function app() {
       if (e.reason) return e.reason;
       if (e.minutes != null) return `${e.minutes} min`;
       return "—";
-    },
-
-    // Bar height as a percentage of the tallest measured day, floored so a small non-zero
-    // day is still visible rather than rounding away to nothing.
-    stBarPct(d) {
-      const peak = Math.max(1, ...this.screentime.days.map(x => x.minutes_used ?? 0));
-      if (d.minutes_used == null) return 100;      // the hatch fills the column
-      // Deliberate 3% floor, not a true zero height: a measured-zero day is a real
-      // observation (the service watched and saw nothing) and needs a visible, hoverable
-      // mark of its own, distinct from both a tall measured bar and the not-measured hatch.
-      // Do not "correct" this back to 0 — a height:0% rect renders no area and can't be
-      // hovered, which would make the day's <title> unreachable.
-      if (d.minutes_used === 0) return 3;
-      return Math.max(4, Math.round((d.minutes_used / peak) * 100));
-    },
-
-    // How a day's figure is phrased, in one place. The chart tooltip and the day-by-day
-    // table both show it, and when they each formatted it themselves they had already
-    // drifted apart ("90 of 180 min" vs "90 min of 180 min budget") in the same commit.
-    stDayLabel(d) {
-      if (d.minutes_used == null) return "not measured";
-      const budget = d.budget ? ` of ${d.budget}` : "";
-      return `${d.minutes_used}${budget} min${d.over_budget ? " (over budget)" : ""}`;
-    },
-
-    // How a bar looks, in methods rather than in the attribute. Keeps the three states —
-    // measured, over budget, not measured — named in one place, and keeps the markup to
-    // plain method calls, which is the form Alpine's CSP build accepts (see O8): no
-    // template literals and no globals in an attribute.
-    // Over budget carries a **texture as well as a colour**. `bg-error` against `bg-primary` is a
-    // 1.22 contrast ratio in this theme — near-identical luminance differing in hue, and
-    // green-against-salmon is a red-green confusion pair — so colour alone left a sighted
-    // colour-blind parent with no way to read the one thing this chart exists to show. The screen
-    // reader was always told: `stBarTitle` and `stDayLabel` both say "over budget".
-    //
-    // `.st-over` stripes at 135deg, the mirror of `.st-nodata`'s 45deg, so the two encoded states
-    // are also distinguishable from each other and not merely from the ordinary case.
-    stBarClass(d) {
-      if (d.minutes_used == null) return "st-nodata";
-      return d.over_budget ? "bg-error st-over" : "bg-primary";
-    },
-
-    // The chart's key. Each entry is a representative day row passed through `stBarClass`, so a
-    // swatch cannot drift from the bars it explains — which is what happened when the classes were
-    // spelled out in the markup and `.st-over` restyled the bars without them. Full story in
-    // `web::tests::the_chart_key_is_rendered_from_the_bar_classes_not_written_into_the_markup`.
-    get stBarKey() {
-      return [
-        { label: "within budget", minutes_used: 1, over_budget: false },
-        { label: "over budget", minutes_used: 1, over_budget: true },
-        { label: "not measured", minutes_used: null },
-      ];
-    },
-
-    stBarStyle(d) {
-      return `height: ${this.stBarPct(d)}%`;
-    },
-
-    // A bar is a control now, so it needs a name a screen reader can use — the `title` attribute
-    // it carried before sits on a non-focusable element and is not reliably announced.
-    stBarLabel(d) {
-      return this.stBarTitle(d) + (this.stPinned === d.date ? " (showing)" : "");
-    },
-
-    stBarTitle(d) {
-      if (d.minutes_used == null) return `${d.date}: not measured — the service was not running`;
-      return `${d.date}: ${this.stDayLabel(d)}`;
-    },
-
-    stChangeLabel() {
-      const c = this.screentime.change_pct, prev = this.screentime.prev_total_mins;
-      // A null change_pct does not always mean "no baseline": a previous period that was
-      // measured at exactly zero has no defined percentage, but it is still a comparison
-      // worth showing. Saying "no earlier period" there would be plainly untrue.
-      if (c == null) {
-        return prev == null ? "no earlier period to compare"
-                            : `previous period: ${prev} min`;
-      }
-      const dir = c > 0 ? "▲" : c < 0 ? "▼" : "—";
-      return `${dir} ${Math.abs(c)}% vs the previous period (${prev} min)`;
-    },
-
-    // "The newest day whose `key` list has anything in it", held in one place for `stDayFor`.
-    //
-    // Note that is not the same as the most recent *measured* day: a day can be measured (the
-    // service was running) and still carry nothing under `key` — per-app data only exists for
-    // apps with a limit set, and focus data only for days the watcher was alive. Returning null
-    // rather than the newest measured day is what lets the heading name the date it is actually
-    // showing, instead of silently substituting an older one.
-    stRecentDayWith(key) {
-      const days = this.screentime.days.filter(d => d[key] && d[key].length);
-      return days.length ? days[days.length - 1] : null;
     },
 
     // Shared by the "Today" panel banner and the screen-time card, so the two can never

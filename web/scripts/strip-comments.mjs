@@ -29,9 +29,10 @@
 //
 // # What is deliberately NOT stripped
 //
-// String contents. `assets/app.js` builds class strings at runtime — `stBarClass` returns
-// "bg-error" / "bg-primary" / "st-nodata", named nowhere else — and `build.rs` calls that out as
-// the reason the `.js` glob exists at all. Removing string bodies would purge exactly those.
+// String contents. `assets/app.js` builds class strings at runtime — `glanceClass` returns
+// "text-success" / "text-warning", `shotAgeClass` "text-error", named nowhere else — and
+// `build.rs` calls that out as the reason the `.js` glob exists at all. Removing string bodies
+// would purge exactly those.
 
 import { readdirSync, readFileSync, writeFileSync, mkdirSync, rmSync, watch } from "node:fs";
 import { join, dirname, extname } from "node:path";
