@@ -181,6 +181,14 @@ pub fn run_cli() -> Result<()> {
     init_tracing(cmd);
     // rustls 0.23 requires a crypto provider to be installed. We build against the
     // `ring` provider (no C toolchain needed) and install it once at startup.
+    //
+    // rustls 0.23.48 deprecates it because *ring* has no post-quantum key exchange; the provider
+    // that has one is `aws-lc-rs`, a C build stack this project keeps out on purpose (see
+    // docs/REMOTE-ACCESS.md on the `aws-lc` trap). The dashboard is served on the home network
+    // to a parent's browser, where a recorded session decrypted years from now is not the threat
+    // worth a C toolchain in the Windows build. Revisit if rustls drops *ring* or a pure-Rust
+    // provider gains ML-KEM.
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
 
     // Before anything acts on them. Exit 2 is the usage-error code the unknown-command arm below

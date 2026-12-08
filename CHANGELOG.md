@@ -69,6 +69,12 @@ retracts it. `0.6.0`'s integration note is the first and so far only case.
   batch files on Windows). Nestwatch was not exposed: only Stryker, the mutation-testing tool, pulls
   it in, it runs on Linux in CI with fixed commands, and none of it ships in `nestwatch.exe`. A
   lockfile-only update within `execa`'s own range.
+- **`minimatch` 11.0.12 in the web tooling, for GHSA-3924-r96c-gp9w** (low: a crafted pattern can
+  skew its matcher cache). The override that already held Stryker's copy past earlier advisories is
+  raised from 11.0.8; Stryker is still the only consumer, and none of it ships.
+- **The `ring` TLS provider is kept through its deprecation in rustls 0.23.48**, which marks it for
+  lacking post-quantum key exchange. The alternative, `aws-lc-rs`, brings a C toolchain into the
+  Windows build; the reasoning is beside the one call in `src/lib.rs`.
 
 ## [0.13.0] — 2026-12-01
 
