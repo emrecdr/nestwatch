@@ -132,6 +132,29 @@ fn warn(text: impl Into<String>, fix: impl Into<String>) -> Check {
     }
 }
 
+/// Whether the service still carries its lock, from its permission list as `svclock::read_dacl`
+/// read it, or the reason it could not be read.
+///
+/// Pure, and takes the text rather than reading it, so the three outcomes are tested where the
+/// tests run; same shape as [`capture_check`]. Its only caller is in `platform_checks`, on Windows.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn lock_check(dacl: Result<String, String>) -> Check {
+    match dacl {
+        Ok(dacl) if crate::protection::lock_intact(&dacl) => {
+            ok("HostHealthService is locked: Stop in Services is refused")
+        }
+        Ok(_) => warn(
+            "HostHealthService is not locked: an administrator can stop it",
+            "Run `nestwatch install` (asks for your dashboard password) to put the lock back, or \
+             just restart the PC.",
+        ),
+        Err(e) => warn(
+            format!("couldn't read HostHealthService's lock ({e})"),
+            "Run `nestwatch doctor` from an elevated console.",
+        ),
+    }
+}
+
 /// How many different devices must share one address before it is worth mentioning.
 ///
 /// Three, not two: one person running two browsers on the same PC is ordinary and would make a
@@ -565,9 +588,13 @@ fn earned_time_check(
             };
             warn(
                 format!("earned-time checks stopped {} min ago", age / 60),
+                // `unlock` first: under the lock `sc stop` is refused even to an administrator.
+                // The lock comes back by itself as the service starts again.
                 format!(
                     "{cost} Restart the service:\n\
-                     sc stop HostHealthService && sc start HostHealthService"
+                     nestwatch unlock\n\
+                     sc stop HostHealthService && sc start HostHealthService\n\
+                     (the lock comes back by itself when it starts)"
                 ),
             )
         }
@@ -969,6 +996,7 @@ fn platform_checks(report: &mut Report) {
         let status = ServiceManager::local_computer(None::<&OsStr>, ServiceManagerAccess::CONNECT)
             .and_then(|m| m.open_service(SERVICE_NAME, ServiceAccess::QUERY_STATUS))
             .and_then(|s| s.query_status());
+        let installed = status.is_ok();
         match status {
             Ok(s) if s.current_state == ServiceState::Running => {
                 checks.push(ok(format!("{SERVICE_NAME} is running")));
@@ -988,12 +1016,20 @@ fn platform_checks(report: &mut Report) {
                 RUN_INSTALL,
             )),
         }
+        // Only for a service that is there: an absent one has no lock, and "not installed" above
+        // already says what to do.
+        if installed {
+            checks.push(lock_check(
+                crate::svclock::read_dacl(SERVICE_NAME).map_err(|e| format!("{e:#}")),
+            ));
+        }
     }
 
     {
         let checks = report.section("Accounts");
-        // Tamper-resistance is void if the child is a local administrator — and nothing else
-        // in the product can detect that, so it's the most valuable check here.
+        // Who can get round the lock. A child who is a local administrator is the case the lock
+        // was built for, so being listed is no longer a failure — but an administrator who looks
+        // up how can still lift it, and the parent should know which accounts those are.
         // Query by SID, not by the name "Administrators" — that name is localized
         // ("Administratoren", "Beheerders", …), so `net localgroup Administrators` fails outright
         // on a non-English Windows. `net`'s non-zero exit was also never checked, so the failure
@@ -1019,14 +1055,14 @@ fn platform_checks(report: &mut Report) {
                 // to print "All good." on Windows, which trains the parent to skim past warnings —
                 // including the Public-network one that actually matters.
                 checks.push(ok(format!(
-                    "local administrators: {} (your child's account must NOT be listed)",
+                    "local administrators: {} (an administrator can still look up how to stop \
+                     the service; see the README's Tamper-resistance section)",
                     admins.join(", ")
                 )));
             }
             _ => checks.push(warn(
                 "couldn't list local administrators",
-                "Check by hand — your child's account must not be an administrator, or they can\n\
-                 stop the service and undo everything:\n\
+                "Check by hand:\n\
                  Get-LocalGroupMember -SID S-1-5-32-544",
             )),
         }
@@ -1301,6 +1337,23 @@ mod tests {
 
     use super::*;
 
+    /// The service lock, three ways: on, off (with how to put it back), and unreadable (with the
+    /// error, and the usual reason — a console that is not elevated).
+    #[test]
+    fn the_lock_check_says_locked_unlocked_or_unreadable() {
+        use crate::protection::{LOCKED_DACL, UNLOCKED_DACL};
+        let locked = lock_check(Ok(LOCKED_DACL.into()));
+        assert_eq!(locked.level, Level::Ok, "{}", locked.text);
+        assert!(locked.text.contains("is locked"), "{}", locked.text);
+        let open = lock_check(Ok(UNLOCKED_DACL.into()));
+        assert_eq!(open.level, Level::Warn, "{}", open.text);
+        assert!(open.fix.as_deref().unwrap().contains("nestwatch install"));
+        let unread = lock_check(Err("Access is denied. (os error 5)".into()));
+        assert_eq!(unread.level, Level::Warn);
+        assert!(unread.text.contains("Access is denied"), "{}", unread.text);
+        assert!(unread.fix.as_deref().unwrap().contains("elevated"));
+    }
+
     /// `doctor` is where the README sends a parent when something looks wrong, so a green report on
     /// a build that can never capture sends them hunting in the wrong place. `install` mentions it
     /// once, in a console they scroll past; this is the surface they come back to.
@@ -1395,6 +1448,11 @@ mod tests {
             body.contains("capture_check(crate::preflight::os_build())"),
             "doctor must ask whether this machine can capture; without this call the check is \
              dead code and a pre-1903 machine reads as entirely healthy"
+        );
+        assert!(
+            body.contains("checks.push(lock_check("),
+            "doctor must report the service lock; without this call `lock_check` is dead code and \
+             a lifted lock reads as entirely healthy"
         );
     }
 
@@ -1704,6 +1762,10 @@ mod tests {
                 .expect("reported");
             let fix = plain.fix.expect("a stopped loop says what to do");
             assert!(fix.contains("only stops time being EARNED"), "{fix}");
+            assert!(
+                fix.contains("nestwatch unlock"),
+                "under the lock `sc stop` is refused, so the advice must lift it first: {fix}"
+            );
             assert!(!fix.contains("gate"), "{fix}");
 
             let mut both = only("chores", provider(true, true, false));

@@ -35,9 +35,39 @@ retracts it. `0.6.0`'s integration note is the first and so far only case.
   rollup. A day recorded before this has no hours and says so rather than drawing an empty chart,
   and so does the day of the update if the PC was used before it: its morning was counted without
   hours, and drawing it as zeroes would be wrong.
+- **The service is locked, so a child who is an administrator cannot simply stop it.** `install`
+  sets HostHealthService's own permission list so that Stop, Disabled and `sc delete` are refused
+  even to an administrator; only Windows itself (SYSTEM) may still do them. Administrators keep the
+  right to start it and to change that list, which is the way back. The service puts the lock back
+  each time it starts, and records it in Recent access if it had been lifted. Ending the process in
+  Task Manager is still possible, and the service is back within about five seconds, as before.
+- **`install` over an existing setup, and `uninstall`, ask for your dashboard password first.**
+  Three tries; a refusal names both ways back and is recorded in Recent access. For a run with no
+  console, `NESTWATCH_CURRENT_PASSWORD` answers the question, and without it the run refuses at
+  once rather than wait for typing that cannot come.
+- **A one-time recovery code.** The first `install` prints one (`XXXX-XXXX-XXXX-XXXX`); type it
+  wherever the current password is asked. It works once, and the run that uses it prints a new one
+  at once. Only its hash is kept, in its own file in the data folder.
+- **`install --forgot-password`, the way back with neither secret.** It asks only for a new
+  password, keeps your settings and certificate, **signs every device out**, prints a new recovery
+  code and records the reset — so a reset nobody told you about cannot go unnoticed.
+- **`nestwatch unlock`**, for when you need to stop or change the service yourself. It asks for
+  your password (or the recovery code), lifts the lock, and says that the lock comes back on the
+  next start.
+- **`doctor` says whether the service is locked**, and how to put the lock back if it is not.
+- **Recent access names the PC's own events** — a wrong password or a recovery code at the PC, a
+  password reset, an unlock, and a lock that was found lifted — in English, Dutch and Turkish, with
+  *This PC* as their source instead of a blank.
 
 ### Changed
 
+- **Your child no longer has to be a standard user.** The README, `doctor` and the security notes
+  said tamper-resistance meant nothing against an administrator; they now describe the narrower
+  promise — the lock and the password gate raise the bar against an administrator who is not
+  determined — and list plainly what one who looks up how can still do. `doctor`'s advice to
+  restart the service runs `nestwatch unlock` first.
+- **`install`'s pre-flight no longer offers to re-enable a disabled service**: the upgrade sets it
+  back to automatic start itself, after the password question.
 - **The Screen time card is replaced by Activity**, and the Today card no longer lists "In front
   today" and "In the browser today": both are on Activity's Day tab, with the note about the helper
   that reports them. When that helper has reported nothing today, the Today card still says so under
@@ -65,6 +95,10 @@ retracts it. `0.6.0`'s integration note is the first and so far only case.
 
 ### Internal
 
+- **The per-push mutation check compares survivors against `.cargo/mutants-baseline.txt`**, the
+  list the weekly run already uses, so a known survivor in a touched function no longer fails a
+  push; only a new one does. The Windows-only lock code lives in its own file, which the run
+  excludes like the other Windows-only modules.
 - **`cross-spawn` 7.1.2 in the web tooling, for CVE-2026-137199** (command injection when spawning
   batch files on Windows). Nestwatch was not exposed: only Stryker, the mutation-testing tool, pulls
   it in, it runs on Linux in CI with fixed commands, and none of it ships in `nestwatch.exe`. A

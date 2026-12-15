@@ -39,15 +39,34 @@ fn command(data: &Path, args: &[&str]) -> Command {
     cmd.args(args)
         .env("NESTWATCH_DATA_DIR", data)
         .env_remove("RUST_LOG")
+        // A developer's own shell must not answer the password gate for a test.
+        .env_remove("NESTWATCH_CURRENT_PASSWORD")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     cmd
 }
 
+/// Held while a child is started and while [`off_windows`]'s `free_port` probes a port, so the
+/// two never overlap.
+///
+/// On macOS a socket cannot be created already marked close-on-exec: the standard library marks it
+/// a moment after creating it. A child started from another test thread in that moment inherits
+/// `free_port`'s probe socket, keeps it across exec, and holds the probed port listening for as long
+/// as it runs — so the test that was handed that port found it "already in use" (measured: a
+/// `nestwatch` child of another test, listening on the port on an inherited descriptor). Rare with
+/// few tests, about one run in five once the protection tests added more.
+static SPAWNING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Start `cmd` while no probe socket can exist; see [`SPAWNING`].
+fn spawn(cmd: &mut Command) -> std::process::Child {
+    let _held = SPAWNING.lock().unwrap_or_else(|e| e.into_inner());
+    cmd.spawn().expect("the binary starts")
+}
+
 /// Run `cmd` to completion, killing it at the deadline.
 fn finish(mut cmd: Command, what: &str) -> Ran {
-    let mut child = cmd.spawn().expect("the binary starts");
+    let mut child = spawn(&mut cmd);
     // Drained on threads: a full-size JPEG is larger than a pipe's buffer, and a child blocked
     // writing to one would look exactly like the hang the deadline is for.
     let out = drain(child.stdout.take().unwrap());
@@ -314,9 +333,7 @@ mod off_windows {
             },
         );
 
-        let mut child = command(dir.path(), &["run"])
-            .spawn()
-            .expect("the binary starts");
+        let mut child = spawn(&mut command(dir.path(), &["run"]));
         let stdout = child.stdout.take().unwrap();
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -440,9 +457,42 @@ mod off_windows {
             .collect();
         let mut cmd = command(data, &all);
         cmd.env("NESTWATCH_PASSWORD", PASSWORD)
+            // Answers the gate a reinstall now asks; a first install has nothing to check it
+            // against and ignores it.
+            .env("NESTWATCH_CURRENT_PASSWORD", PASSWORD)
             .env("HOSTNAME", "nw-cli-host")
             .env_remove("COMPUTERNAME");
         finish(cmd, &all.join(" "))
+    }
+
+    /// `nestwatch args…` as `install` runs it, with `current` as the answer to the password gate,
+    /// or no answer at all when `None`.
+    fn gated(data: &Path, args: &[&str], current: Option<&str>) -> Ran {
+        let mut cmd = command(data, args);
+        cmd.env("NESTWATCH_PASSWORD", PASSWORD)
+            .env("HOSTNAME", "nw-cli-host")
+            .env_remove("COMPUTERNAME");
+        match current {
+            Some(secret) => cmd.env("NESTWATCH_CURRENT_PASSWORD", secret),
+            None => cmd.env_remove("NESTWATCH_CURRENT_PASSWORD"),
+        };
+        finish(cmd, &args.join(" "))
+    }
+
+    /// Every readable row of the audit log in `data`.
+    fn audit_events(data: &Path) -> Vec<serde_json::Value> {
+        std::fs::read_to_string(data.join("audit.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect()
+    }
+
+    /// Whether the audit log in `data` holds `event` for `command`.
+    fn audited(data: &Path, event: &str, command: &str) -> bool {
+        audit_events(data)
+            .iter()
+            .any(|e| e["event"] == event && e["command"] == command)
     }
 
     /// A free port for `install` to bind, from outside the range the system hands to a bind on port
@@ -459,6 +509,8 @@ mod off_windows {
         // Started from the process id, so two runs at once on one machine begin far apart.
         static NEXT: AtomicU16 = AtomicU16::new(0);
         let start = 20_000 + (std::process::id() % 6_000) as u16;
+        // No child may start while the probe socket exists, or it can inherit it; see `SPAWNING`.
+        let _held = SPAWNING.lock().unwrap_or_else(|e| e.into_inner());
         loop {
             let port = start + NEXT.fetch_add(1, Ordering::Relaxed);
             assert!(port < 32_768, "ran out of ports below the ephemeral range");
@@ -603,7 +655,7 @@ mod off_windows {
         );
 
         let reset = install(scratch.path(), &["--port", &port, "--reset-config"]);
-        assert_eq!(reset.code, Some(0), "{}", reset.stderr);
+        assert_eq!(reset.code, Some(0), "{}\n{}", reset.out(), reset.stderr);
         assert!(
             reset
                 .out()
@@ -644,19 +696,7 @@ mod off_windows {
         use nestwatch::sessionstore::FileSessionStore;
         let scratch = ScratchDir::new("cli-install-sessions");
         let sessions = scratch.join("sessions.json");
-        let mut record = tower_sessions::session::Record {
-            id: tower_sessions::session::Id::default(),
-            data: std::collections::HashMap::new(),
-            expiry_date: tower_sessions::cookie::time::OffsetDateTime::now_utc()
-                + tower_sessions::cookie::time::Duration::days(30),
-        };
-        tokio::runtime::Runtime::new()
-            .unwrap()
-            .block_on(tower_sessions::SessionStore::create(
-                &FileSessionStore::new(sessions.clone()),
-                &mut record,
-            ))
-            .unwrap();
+        seed_session(&sessions);
         let live = || FileSessionStore::new(sessions.clone()).snapshot().len();
         assert_eq!(live(), 1);
 
@@ -677,6 +717,32 @@ mod off_windows {
         assert_eq!(live(), 0);
     }
 
+    /// One live session in `sessions`, as a device signed in a moment ago would leave.
+    fn seed_session(sessions: &Path) {
+        use nestwatch::sessionstore::FileSessionStore;
+        let mut record = tower_sessions::session::Record {
+            id: tower_sessions::session::Id::default(),
+            data: std::collections::HashMap::new(),
+            expiry_date: tower_sessions::cookie::time::OffsetDateTime::now_utc()
+                + tower_sessions::cookie::time::Duration::days(30),
+        };
+        tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(tower_sessions::SessionStore::create(
+                &FileSessionStore::new(sessions.to_path_buf()),
+                &mut record,
+            ))
+            .unwrap();
+    }
+
+    /// The recovery code a run printed, as printed.
+    fn code_in(out: &str) -> String {
+        out.lines()
+            .find_map(|line| line.strip_prefix("  Recovery code: "))
+            .expect("a recovery code is printed")
+            .to_string()
+    }
+
     /// `uninstall` removes the record of what was installed and keeps the settings, and
     /// `--purge` removes the data folder too.
     #[test]
@@ -685,7 +751,7 @@ mod off_windows {
         let data = scratch.join("data");
         assert_eq!(install(&data, &["--port", &free_port()]).code, Some(0));
 
-        let ran = nestwatch(&data, &["uninstall"]);
+        let ran = gated(&data, &["uninstall"], Some(PASSWORD));
         assert_eq!(ran.code, Some(0), "{}", ran.stderr);
         assert!(ran.out().contains("(service uninstall is Windows-only)"));
         assert!(ran.out().contains("\nUninstalled."));
@@ -695,8 +761,219 @@ mod off_windows {
             "settings stay without --purge"
         );
 
-        let purged = nestwatch(&data, &["uninstall", "--purge"]);
+        let purged = gated(&data, &["uninstall", "--purge"], Some(PASSWORD));
         assert_eq!(purged.code, Some(0), "{}", purged.stderr);
         assert!(!data.exists());
+    }
+
+    /// A reinstall with the wrong current password stops before it changes anything, names both
+    /// ways back, and leaves a row in the audit log.
+    #[test]
+    fn a_reinstall_with_the_wrong_current_password_changes_nothing() {
+        let scratch = ScratchDir::new("cli-gate-install");
+        let data = scratch.join("data");
+        assert_eq!(install(&data, &["--port", &free_port()]).code, Some(0));
+        let before = std::fs::read(data.join("config.json")).unwrap();
+        let ran = gated(&data, &["install"], Some("not-the-password-9"));
+        assert_ne!(ran.code, Some(0), "{}", ran.out());
+        assert!(
+            ran.stderr.contains("recovery code") && ran.stderr.contains("--forgot-password"),
+            "{}",
+            ran.stderr
+        );
+        assert!(
+            !ran.stderr.contains("No terminal to ask on"),
+            "the variable was set, just wrong, so the refusal must not say to set it: {}",
+            ran.stderr
+        );
+        assert_eq!(std::fs::read(data.join("config.json")).unwrap(), before);
+        assert!(audited(&data, "maintenance_refused", "install"));
+    }
+
+    /// `uninstall` with the wrong current password removes nothing.
+    #[test]
+    fn uninstall_with_the_wrong_current_password_removes_nothing() {
+        let scratch = ScratchDir::new("cli-gate-uninstall");
+        let data = scratch.join("data");
+        assert_eq!(install(&data, &["--port", &free_port()]).code, Some(0));
+        let ran = gated(&data, &["uninstall"], Some("not-the-password-9"));
+        assert_ne!(ran.code, Some(0), "{}", ran.out());
+        assert!(
+            data.join("installed.json").exists(),
+            "the install record must survive a refusal"
+        );
+        assert!(audited(&data, "maintenance_refused", "uninstall"));
+    }
+
+    /// With no terminal to ask on and no variable set, the gate refuses at once and names the
+    /// variable, instead of waiting for an answer nobody can give. stdin is null here; `finish`
+    /// fails the test if the run is still going after its deadline.
+    #[test]
+    fn without_a_terminal_or_the_variable_the_gate_refuses_instead_of_waiting() {
+        let scratch = ScratchDir::new("cli-gate-headless");
+        let data = scratch.join("data");
+        assert_eq!(install(&data, &["--port", &free_port()]).code, Some(0));
+        let ran = gated(&data, &["uninstall"], None);
+        assert_ne!(ran.code, Some(0), "{}", ran.out());
+        assert!(
+            ran.stderr.contains("NESTWATCH_CURRENT_PASSWORD"),
+            "{}",
+            ran.stderr
+        );
+        assert!(data.join("installed.json").exists());
+    }
+
+    /// A first install prints a recovery code. Typed sloppily, it gets through once, is replaced by
+    /// a new one at the end of that run, and is refused after that.
+    #[test]
+    fn a_fresh_install_prints_a_recovery_code_that_works_once() {
+        let scratch = ScratchDir::new("cli-code-once");
+        let data = scratch.join("data");
+        let first = install(&data, &["--port", &free_port()]);
+        assert_eq!(first.code, Some(0), "{}", first.stderr);
+        let a = code_in(&first.out());
+        assert!(data.join("recovery.hash").exists());
+        let sloppy = a.to_lowercase().replace('-', " ");
+        let used = gated(&data, &["install"], Some(&sloppy));
+        assert_eq!(used.code, Some(0), "{}", used.stderr);
+        let b = code_in(&used.out());
+        assert_ne!(a, b);
+        assert!(audited(&data, "recovery_code_used", "install"));
+        assert_ne!(
+            gated(&data, &["install"], Some(&a)).code,
+            Some(0),
+            "a used code is refused"
+        );
+        assert_eq!(
+            gated(&data, &["install"], Some(&b)).code,
+            Some(0),
+            "the new one works"
+        );
+    }
+
+    /// A reinstall with the password leaves the recovery code alone and prints none.
+    #[test]
+    fn a_reinstall_with_the_password_keeps_the_recovery_code() {
+        let scratch = ScratchDir::new("cli-code-kept");
+        let data = scratch.join("data");
+        assert_eq!(install(&data, &["--port", &free_port()]).code, Some(0));
+        let hash = std::fs::read(data.join("recovery.hash")).unwrap();
+        let again = install(&data, &[]);
+        assert_eq!(again.code, Some(0), "{}", again.stderr);
+        assert!(!again.out().contains("Recovery code:"), "{}", again.out());
+        assert_eq!(std::fs::read(data.join("recovery.hash")).unwrap(), hash);
+    }
+
+    /// `install --forgot-password` asks for neither secret, keeps the settings, signs every device
+    /// out, replaces the recovery code and records the reset. The old password and the old code
+    /// stop working; the new password works.
+    #[test]
+    fn forgot_password_needs_neither_secret_and_signs_every_device_out() {
+        use nestwatch::sessionstore::FileSessionStore;
+        let scratch = ScratchDir::new("cli-forgot");
+        let port = free_port();
+        let a = code_in(&install(scratch.path(), &["--port", &port]).out());
+        let sessions = scratch.join("sessions.json");
+        seed_session(&sessions);
+        let mut cmd = command(scratch.path(), &["install", "--forgot-password"]);
+        cmd.env("NESTWATCH_PASSWORD", "another-pass-42")
+            .env("HOSTNAME", "nw-cli-host")
+            .env_remove("COMPUTERNAME");
+        let reset = finish(cmd, "install --forgot-password");
+        assert_eq!(reset.code, Some(0), "{}", reset.stderr);
+        assert!(
+            reset.out().contains("Signed out 1 device."),
+            "{}",
+            reset.out()
+        );
+        assert_eq!(FileSessionStore::new(sessions).snapshot().len(), 0);
+        assert_ne!(code_in(&reset.out()), a);
+        assert_eq!(
+            read_config(scratch.path()).port.to_string(),
+            port,
+            "settings survive"
+        );
+        assert!(
+            audit_events(scratch.path())
+                .iter()
+                .any(|e| e["event"] == "password_reset")
+        );
+        assert_ne!(
+            gated(scratch.path(), &["install"], Some(&a)).code,
+            Some(0),
+            "the old code is replaced"
+        );
+        assert_ne!(
+            gated(scratch.path(), &["install"], Some(PASSWORD)).code,
+            Some(0),
+            "the old password is gone"
+        );
+        assert_eq!(
+            gated(scratch.path(), &["install"], Some("another-pass-42")).code,
+            Some(0)
+        );
+    }
+
+    /// On a machine with nothing installed, `--forgot-password` is an ordinary first install: it
+    /// prints a code and records no reset.
+    #[test]
+    fn forgot_password_on_a_fresh_machine_is_a_plain_install() {
+        let scratch = ScratchDir::new("cli-forgot-fresh");
+        let ran = install(
+            scratch.path(),
+            &["--forgot-password", "--port", &free_port()],
+        );
+        assert_eq!(ran.code, Some(0), "{}", ran.stderr);
+        code_in(&ran.out());
+        assert!(
+            !audit_events(scratch.path())
+                .iter()
+                .any(|e| e["event"] == "password_reset")
+        );
+    }
+
+    /// `uninstall` takes the recovery code too, and replaces it on the spot, so the code it spent
+    /// cannot be used again by whoever saw it typed.
+    #[test]
+    fn uninstall_accepts_the_recovery_code_and_issues_a_new_one() {
+        let scratch = ScratchDir::new("cli-code-uninstall");
+        let data = scratch.join("data");
+        let a = code_in(&install(&data, &["--port", &free_port()]).out());
+        let ran = gated(&data, &["uninstall"], Some(&a));
+        assert_eq!(ran.code, Some(0), "{}", ran.stderr);
+        let b = code_in(&ran.out());
+        let stored = std::fs::read_to_string(data.join("recovery.hash")).unwrap();
+        assert!(
+            nestwatch::auth::verify_password(&b.replace('-', ""), stored.trim()),
+            "the hash is of the ungrouped code"
+        );
+        assert!(!nestwatch::auth::verify_password(
+            &a.replace('-', ""),
+            stored.trim()
+        ));
+    }
+
+    /// `unlock` asks for the password before anything else, and records a refusal. Past the gate,
+    /// off Windows there is no service to unlock, and it says so rather than claiming success.
+    #[test]
+    fn unlock_asks_for_the_password_first_and_is_windows_only() {
+        let scratch = ScratchDir::new("cli-unlock");
+        let data = scratch.join("data");
+        assert_eq!(install(&data, &["--port", &free_port()]).code, Some(0));
+        let refused = gated(&data, &["unlock"], Some("not-the-password-9"));
+        assert_ne!(refused.code, Some(0), "{}", refused.out());
+        assert!(audited(&data, "maintenance_refused", "unlock"));
+        let passed = gated(&data, &["unlock"], Some(PASSWORD));
+        assert_ne!(passed.code, Some(0), "{}", passed.out());
+        assert!(
+            passed.stderr.contains("only available on Windows"),
+            "{}",
+            passed.stderr
+        );
+        assert_eq!(
+            gated(&data, &["unlock", "--now"], Some(PASSWORD)).code,
+            Some(2),
+            "unknown options are refused"
+        );
     }
 }

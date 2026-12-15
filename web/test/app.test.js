@@ -3849,9 +3849,15 @@ test("every UI key is used, and every used key exists", READS_SOURCE, () => {
   const html = asset("index.html");
   const en = uiTables().en;
 
+  // `LOCAL_EVENT_KEYS` names the keys for the PC's own audit rows, which `auditLabel` reaches
+  // through the map rather than a literal call. Read from the map itself, and required to be found,
+  // so renaming the map cannot quietly turn its keys dead — and a key it names wrongly is "missing".
+  const localEvents = js.match(/\nconst LOCAL_EVENT_KEYS = \{([^}]*)\}/);
+  assert.ok(localEvents, "LOCAL_EVENT_KEYS must exist for this scan to read it");
   const used = new Set([
     ...[...html.matchAll(T_IN_MARKUP)].map((m) => m[1]),
     ...[...js.matchAll(/\bthis\.tf?\("([A-Za-z0-9]+)"/g)].map((m) => m[1]),
+    ...[...localEvents[1].matchAll(/:\s*"([A-Za-z0-9]+)"/g)].map((m) => m[1]),
   ]);
 
   const missing = [...used].filter((k) => !en.has(k));
@@ -4166,4 +4172,26 @@ test("a limit is named as the Today card names it: an app by its friendly name, 
   assert.equal(app.limitName("app", "chrome.exe"), "Google Chrome");
   assert.equal(app.limitName("group", "chrome.exe"), "chrome.exe", "a group's name is the parent's own");
   assert.equal(app.takeBackLabel("group", "Games"), "Take back today's extra time for Games");
+});
+
+// Recent access lists audit rows by their tag. The five the PC itself writes — the password gate,
+// the recovery code, a reset, `unlock`, and the lock the service put back — carry no address, so
+// the tag alone said nothing a parent could act on and the source column read "—" as if unknown.
+test("Recent access names the PC's own events and says where they came from", () => {
+  const app = withState({ lang: "en" });
+  assert.equal(app.auditLabel({ event: "maintenance_refused", command: "uninstall" }), "Wrong password at the PC (uninstall)");
+  assert.equal(app.auditLabel({ event: "recovery_code_used" }), "Recovery code used at the PC (?)");
+  assert.equal(app.auditLabel({ event: "lock_restored" }), "Service lock was off; put back when it started");
+  assert.equal(app.auditLabel({ event: "auth_success" }), "auth_success", "other events keep their tag");
+  assert.equal(app.auditSource({ event: "password_reset" }), "This PC");
+  assert.equal(app.auditSource({ event: "auth_success", src_ip: "192.168.1.5" }), "192.168.1.5");
+  assert.equal(app.auditSource({ event: "auth_success" }), "—");
+});
+
+test("the PC's own events are named in the dashboard's language", () => {
+  for (const lang of ["nl", "tr"]) {
+    const app = withState({ lang });
+    assert.notEqual(app.auditSource({ event: "lock_restored" }), "This PC", lang);
+    assert.notEqual(app.auditLabel({ event: "protection_unlocked" }), "Service unlocked at the PC", lang);
+  }
 });

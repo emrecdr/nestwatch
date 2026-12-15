@@ -64,8 +64,8 @@ Full walkthrough, including what to check afterwards: **[the install guide](http
 ## Requirements
 
 - **Windows 10 version 1903 (build 18362) or newer**, or Windows 11, on the managed PC. The
-  child's account must be a **standard user**, not an administrator — see
-  [Tamper-resistance](#tamper-resistance--and-its-limits).
+  child's account can be a standard user or an administrator; a standard account is the stronger
+  setup — see [Tamper-resistance](#tamper-resistance--and-its-limits).
   <br>The floor is the screen capture: it uses an API that arrived in 1903. Everything else —
   screen-time limits, curfew, blocked apps, per-app limits — runs on older builds, and `install`
   reports the mismatch as a caution rather than refusing. Any Windows 10 still receiving updates
@@ -151,20 +151,46 @@ Browser (LAN) ──HTTPS──> SYSTEM service (Session 0) ── axum ── a
 
 ## Tamper-resistance — and its limits
 
-The design resists a **standard (non-admin) user**, which is how parental control is meant
-to work:
+Your child can be a **local administrator** — many families need that for games and school
+software — and the ordinary ways of closing Nestwatch are still refused:
 
-- The SYSTEM service can't be stopped or deleted by a standard user (Task Manager shows
-  "Access Denied"); it auto-restarts on failure.
+| How someone might try | What happens |
+|---|---|
+| Task Manager → End task | The service is back within about 5 seconds. |
+| Services → **Stop**, or setting it to Disabled | *Access is denied*, even to an administrator: the service is **locked**. |
+| `nestwatch uninstall` | Asks for your dashboard password or your recovery code first. |
+| `nestwatch install` over the existing setup | Asks for your password or recovery code first. `install --forgot-password` works without either, but signs every device out — so you notice. |
+
+- **The lock.** The service's own permission list lets nobody but Windows itself (SYSTEM) stop,
+  pause, reconfigure or delete it. Administrators keep two rights: to start it, and to change that
+  list — the guaranteed way back, which `nestwatch unlock` uses after asking for your password.
+  The service puts the lock back on itself every time it starts, so nothing has to remember to.
+- **What is seen.** A refused password at the PC, a used recovery code, a password reset, an
+  unlock, and a lock the service found lifted each leave a row in **Recent access** on the
+  dashboard, with *This PC* as the source.
 - The binary lives in `C:\Program Files\HostHealth\` and the config, cert, and logs in
   `C:\ProgramData\HostHealth\`, both ACL-hardened to SYSTEM + Administrators only — a standard
   user can't read the password hash / TLS key / audit + usage logs, or delete the files *while
   Windows is running*. See the third hard limit below for where that stops.
 - Low-profile service name; no window or tray icon.
 
-**Hard limits (stated honestly):**
-- If the child is a **local administrator**, no software-only tool can reliably resist them.
-  Make sure their account is a standard user.
+**What it does not stop (stated honestly).** This raises the bar against an administrator who is
+not determined. One who looks up how can still:
+- lift the lock (`sc sdset`, or `nestwatch unlock` with a password or code they have seen) and
+  stop the service;
+- reset the password with `install --forgot-password` — you notice, because every device is
+  signed out;
+- set the service's `Start` value in the registry to 4 and reboot;
+- boot into Safe Mode, where nothing of Nestwatch runs;
+- edit or delete `config.json`, which changes or resets the rules;
+- boot another operating system (the file-permissions limit below);
+- cut the network.
+
+The source is public, so none of this rests on a secret other than your own password and recovery
+code. No software-only tool can fully resist an administrator; if a standard account works for
+your child, it is still the stronger setup.
+
+**Hard limits:**
 - This intentionally does **not** use rootkit/process-hiding techniques — those trip
   antivirus and destabilize the machine. The service is visible in Task Manager; it just
   can't be stopped without admin rights.
@@ -253,24 +279,43 @@ the origin check in a real browser) can only be verified there.
 ### If you forget the password
 
 There is no reset link and no recovery email — there is no account and no vendor, which is the
-point. **The way back in is to run `install` again** from an elevated console on the child's PC:
+point. There are **two ways back**, both from an elevated console on the child's PC, and neither
+depends on the other:
 
-```powershell
-.\nestwatch.exe install     # sets a new password; keeps everything else
-```
+1. **Your recovery code.** The first `install` prints one at the very end —
+   `Recovery code: XXXX-XXXX-XXXX-XXXX`. Write it down and keep it where your child cannot reach
+   it. Type it wherever you are asked for your current password (`install`, `uninstall`,
+   `unlock`); case, dashes and spaces do not matter, and `O`, `I` and `L` are read as `0`, `1` and
+   `1`. It works **once**: the run that uses it prints a new one at once.
 
-Your curfew, screen-time rules, app limits, routines and granted extra time are all preserved
-(`install` merges over the existing settings), and the TLS certificate is reused as long as it
-still covers the machine — so **devices you have already paired will not warn again**, and you do
-not need to re-pair them. Only the password changes — and it changes *only* the password:
+   ```powershell
+   .\nestwatch.exe install     # type the recovery code when asked for the current password
+   ```
+
+2. **`install --forgot-password`**, when you have neither. It asks only for a new password. Your
+   settings and certificate stay, **every device is signed out** (sign back in by scanning the QR
+   it prints), a new recovery code is printed, and Recent access records the reset. Signing
+   everyone out is deliberate: anyone at the PC can take this route, and this way you notice.
+
+   ```powershell
+   .\nestwatch.exe install --forgot-password
+   ```
+
+Deleting `config.json` and reinstalling also gets you in, but it resets your rules: that is a
+limit of the design (see [Tamper-resistance](#tamper-resistance--and-its-limits)), not a route.
+
+A reinstall that passed the question keeps your curfew, screen-time rules, app limits, routines
+and granted extra time (`install` merges over the existing settings), and reuses the TLS
+certificate as long as it still covers the machine — so **devices you have already paired will
+not warn again**, and you do not need to re-pair them. Only the password changes — and it changes *only* the password:
 devices already signed in stay signed in. If what you want is to end someone else's access,
 sign that device out from **Signed-in devices**, or change the password from the dashboard,
 which signs every other device out — or run `install --revoke-sessions`, which sets the new
 password and signs every device out in one go. Either way, `install` tells you how many devices
 are still signed in when it finishes, so you can decide with the number in front of you.
 
-Two things worth knowing before you need this. It requires being **at the PC, with an
-administrator account** — so it is not something you can do from a hotel. And you will type this
+Two things worth knowing before you need this. Both ways back require being **at the PC, with an
+administrator account** — so neither is something you can do from a hotel. And you will type this
 password about once a month per device: a session lasts through 30 days of inactivity, **and**
 ends a month after it began however often you use it. Put it in a password manager at install
 time.
@@ -287,6 +332,8 @@ nestwatch.exe pair --integration studygo
                           # a QR for an app that may only add earned time as that name
 nestwatch.exe fingerprint # re-print the TLS cert SHA-256 (to verify a new device later)
 nestwatch.exe uninstall   # remove service, firewall rule and files; --purge also removes data
+nestwatch.exe unlock      # let you stop or change the service (asks for your password);
+                          # it locks again by itself the next time the service starts
 nestwatch.exe version     # print this build's version (also --version / -V)
 nestwatch.exe remote-setup # print a script that enables remote admin (--off to undo)
 
@@ -305,18 +352,23 @@ nestwatch.exe remote-setup # print a script that enables remote admin (--off to 
 #                     password and devices already signed in stay signed in — right when you
 #                     simply forgot it. Use this when someone else may know the old one.
 #                     install tells you how many devices are still signed in either way.
+#   --forgot-password set a new password without knowing the old one. Your settings stay;
+#                     every device is signed out and a new recovery code is printed.
+#                     See "If you forget the password" above.
 ```
 
-- **`install` checks everything first.** Before it changes anything — and before it asks for a
-  password — it verifies the port is free, the Windows tools it needs are present, no leftover
-  service is disabled or mid-deletion, the file isn't still marked as downloaded-from-the-internet,
+- **`install` checks everything first.** Before it changes anything — and before it asks you to
+  choose a password — it verifies the port is free, the Windows tools it needs are present, no leftover
+  service is mid-deletion, the file isn't still marked as downloaded-from-the-internet,
   and the network is Private rather than Public. Anything that would stop the install is reported
   with nothing yet touched; anything that merely affects the result is reported and it continues.
   Where it can fix something itself it offers to, one at a time, defaulting to no.
 
 - `install` copies the binary to `C:\Program Files\HostHealth\host-health.exe` and registers
-  the auto-start, auto-restart LocalSystem service `HostHealthService`. Re-running it updates in
-  place and preserves your port, curfew, and rules.
+  the auto-start, auto-restart LocalSystem service `HostHealthService`, locked (see
+  [Tamper-resistance](#tamper-resistance--and-its-limits)). Re-running it updates in place and
+  preserves your port, curfew, and rules; over an existing setup it first asks for your current
+  password or recovery code.
 - `uninstall` removes **everything** `install` put on the machine: the service, the firewall rule,
   the binary directory, and any resident helper still running in a signed-in session (which holds
   the binary open, and was why an uninstall used to leave it behind). It then **checks** that each
@@ -335,7 +387,11 @@ nestwatch.exe remote-setup # print a script that enables remote admin (--off to 
   **two hours in summer** by picking a different time zone, which is enough to push a 21:00 curfew
   to 23:00 every night. Comparing the zone itself closes that. See
   [`docs/SECURITY.md`](docs/SECURITY.md#resisting-the-childs-own-privileges).
-- Silent install: set `NESTWATCH_PASSWORD` to skip the interactive prompt.
+- Silent install: set `NESTWATCH_PASSWORD` to skip the interactive prompt. Over an existing
+  setup, also set `NESTWATCH_CURRENT_PASSWORD` to your current password or recovery code — the same
+  variable answers `uninstall` and `unlock`. Without it and with no console to ask on, they refuse
+  at once rather than wait. A headless first install prints the recovery code in its output, so
+  read it from wherever that output goes.
 - **Updating without going to the PC:** [`docs/REMOTE-UPDATE.md`](docs/REMOTE-UPDATE.md) — how to
   do it over the network safely, why the usual advice for home networks is unsafe here, and why
   there is no auto-updater.
@@ -429,7 +485,7 @@ starts from. It has never run on a Windows PC; §D2b, §H12 and §H14 of the che
 start.
 
 **Tiers 1 and 2 are green and tier 3 is unrun**, as it has been for every release from `v0.5.0` on:
-section H of the checklist carries 88 items across §H1–§H15, words on app groups brought seven more
+section H of the checklist carries 98 items across §H1–§H16, words on app groups brought seven more
 in §D2b, the owner check among them, and none has been executed on a Windows machine. No box
 anywhere in that file has ever been ticked in a commit. That is stated here rather than only in the
 changelog, because tier 3 is the tier the sentence above says every serious bug has lived in, and a

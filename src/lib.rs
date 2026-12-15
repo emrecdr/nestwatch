@@ -53,6 +53,7 @@ pub mod jsonl;
 pub mod pairing;
 pub mod preflight;
 pub mod probe;
+pub mod protection;
 pub mod refusals;
 pub mod remotesetup;
 pub mod request_span;
@@ -79,6 +80,8 @@ pub mod words;
 pub mod service;
 #[cfg(windows)]
 pub mod session;
+#[cfg(windows)]
+pub mod svclock;
 #[cfg(windows)]
 pub mod syspath;
 
@@ -119,13 +122,19 @@ fn accepts(cmd: &str) -> Option<Accepts> {
     let a = |bare, valued| Some(Accepts { bare, valued });
     match cmd {
         "install" => a(
-            &["--fix", "--reset-config", "--new-cert", "--revoke-sessions"],
+            &[
+                "--fix",
+                "--reset-config",
+                "--new-cert",
+                "--revoke-sessions",
+                "--forgot-password",
+            ],
             &["--port"],
         ),
         "uninstall" => a(&["--purge"], &[]),
         "remote-setup" => a(&["--off"], &[]),
         "pair" => a(&[], &["--integration"]),
-        "run" | "doctor" | "status" | "fingerprint" => a(&[], &[]),
+        "run" | "doctor" | "status" | "fingerprint" | "unlock" => a(&[], &[]),
         "version" | "--version" | "-V" | "help" | "--help" | "-h" => a(&[], &[]),
         // Deliberately unchecked:
         // `helper` already rejects anything it does not recognise, and is handled before this
@@ -202,6 +211,7 @@ pub fn run_cli() -> Result<()> {
     match cmd {
         "install" => install::install(),
         "uninstall" => install::uninstall(),
+        "unlock" => install::unlock(),
         "run" => run_server(),
         "service-run" => run_service(),
         "fingerprint" => print_fingerprint(),
@@ -460,8 +470,13 @@ USAGE:
                           --new-cert      reissue the TLS cert (devices re-warn)
                           --revoke-sessions  also sign every device out (the old
                                           password may be known to someone else)
+                          --forgot-password  set a new password without the old one
+                                          (signs every device out; prints a new
+                                          recovery code)
   nestwatch uninstall     remove the service, firewall rule and files; fails if any
                           remain, naming them (--purge also removes settings + history)
+  nestwatch unlock        let you stop or change the service (asks for your password;
+                          it locks again by itself when the service next starts)
   nestwatch doctor        check the install and report anything wrong
   nestwatch pair          show a QR code to sign in another phone or laptop
   nestwatch pair --integration <name>
@@ -533,6 +548,7 @@ mod tests {
                 "--new-cert",
                 "--reset-config",
                 "--revoke-sessions",
+                "--forgot-password",
                 "--port",
                 "9000"
             ])
@@ -660,6 +676,7 @@ mod tests {
         for cmd in [
             "install",
             "uninstall",
+            "unlock",
             "remote-setup",
             "run",
             "doctor",

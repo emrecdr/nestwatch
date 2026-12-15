@@ -288,9 +288,11 @@
         event volume can't push the history out.</p></div>
   </div>
   <div class="note">
-    <strong>The whole model rests on one assumption:</strong> the child's Windows account is a
-    standard user, not an administrator. An administrator can undo any of this. It's the first
-    thing to check, and it's worth more than every other measure combined.
+    <strong>A standard account is the stronger setup.</strong> If your child's Windows account is
+    an administrator, the service is locked so that Stop and Disabled are refused even to them, and
+    reinstalling or uninstalling asks for your dashboard password or your one-time recovery code.
+    That raises the bar; it does not stop an administrator who looks up how, so check which kind
+    of account it is.
   </div>
 </div></section>
 
@@ -312,7 +314,8 @@
       keyboard adds to the same total — including you.</li>
     <li><strong>No keylogging, no browsing history, no microphone, no location.</strong> Not
       oversights: the point is a time limit a household can agree on, not surveillance.</li>
-    <li><strong>An administrator on the PC can defeat all of it.</strong> Out of scope by design.</li>
+    <li><strong>A determined administrator on the PC can defeat all of it.</strong> The lock and the
+      password question only raise the bar. Out of scope by design.</li>
     <li><strong>It watches its own pulse, but doesn't yet repair itself.</strong> If an enforcer
       stops, the dashboard says so rather than quietly reporting a quiet day — but restarting it is
       still a person's job.</li>
@@ -363,7 +366,8 @@
       <ul class="clean">
         <li>The dashboard loads from your phone, and the certificate warning shows the fingerprint you wrote down.</li>
         <li>A screenshot returns the live desktop rather than a black image.</li>
-        <li><strong>The managed account is a standard user, not an administrator.</strong></li>
+        <li><strong>You know whether the managed account is an administrator.</strong> If it is,
+          <code>nestwatch doctor</code> should say the service is locked.</li>
       </ul>
     </li>
   </ol>

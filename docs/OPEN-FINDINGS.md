@@ -84,11 +84,11 @@ and `clippy -D warnings` on Linux and on a `windows-latest` runner, cross-compil
 binary attestation.
 
 What it was **not** verified by: running on the machine it is for. Section H of
-[WINDOWS-TESTING.md](WINDOWS-TESTING.md) carries 88 items across §H1–§H15, 0.11.0's words on
+[WINDOWS-TESTING.md](WINDOWS-TESTING.md) carries 98 items across §H1–§H16, 0.11.0's words on
 app groups brought seven more in §D2b, and none of them has executed on Windows (re-measured
-2026-12-01). Which features they cover and what each release added is told once, in that section's
+2026-12-15). Which features they cover and what each release added is told once, in that section's
 preamble, rather than repeated here. Worth stating exactly: **no commit in this repository's history
-has ever recorded a ticked item in that file**, in any section, so all 266 boxes it carries are
+has ever recorded a ticked item in that file**, in any section, so all 276 boxes it carries are
 still open. The three gates that were green
 when it shipped are the same three that were green when `install` failed on real hardware and again
 when `remove_file` turned out not to be exclusive. That is not an argument for distrusting them; it
@@ -509,30 +509,3 @@ a channel whose one property they do not want, and the alternative is documented
 already half-present in this repository. Left open because the registration touches `install`, and
 an install-time step that can fail silently is exactly the class this project spends the most
 effort avoiding.
-
-### O111 · A change inside a Windows-only function can never pass the per-push mutation check
-
-The `mutants` job in `ci.yml` runs `cargo mutants --in-diff` on Linux and fails on any mutant it
-reports missed. A `#[cfg(windows)]` function in a file that also holds cross-platform code is never
-compiled there, so every mutant on a line such a function changes is reported missed, and no test
-can kill it. The weekly run tolerates these through `.cargo/mutants-baseline.txt`, where most lines
-are this kind; the per-push job reads no baseline. Windows-only *modules* are excluded in
-`.cargo/mutants.toml` and are unaffected.
-
-**Measured 2026-12-08, cargo-mutants 27.1.0.** Dependabot's `windows` 0.62 → 0.101 update (#63)
-turns `DynamicDaylightTimeDisabled` from `bool` into `u8`, so `clock.rs::current_zone_identity`
-needs `!= 0`. `--list --in-diff` on that one-line change gives four mutants, all in that function:
-three whole-body replacements and `!=` → `==`. The update is parked until this is settled; nothing
-else in it touches this code (no COM, none of the removed types).
-
-**Three ways out, none free:**
-
-- **Compare per-push survivors against the baseline**, as each weekly shard does. A CI change, and
-  a new test gap whose name matches a line already in the baseline would pass.
-- **Skip the function.** `#[mutants::skip]` and `#[cfg_attr(test, mutants::skip)]` are honoured, and
-  both need the `mutants` crate as a regular dependency of the shipped binary.
-  `#[cfg_attr(any(), mutants::skip)]`, which would need none, is not honoured, although the
-  cargo-mutants book says the condition is never evaluated. The `ci.yml` comment that recommends
-  `cfg_attr(test, …)` for equivalent mutants has the same unmet dependency.
-- **Move Windows-only functions into Windows-only modules**, which `mutants.toml` already excludes
-  and `tests/mutants_config.rs` keeps in step.

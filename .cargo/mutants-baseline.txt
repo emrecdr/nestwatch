@@ -179,7 +179,6 @@ src/preflight.rs: delete ! in running_service_port
 src/preflight.rs: delete field dwOSVersionInfoSize from struct OSVERSIONINFOW expression in os_build
 src/preflight.rs: replace == with != in apply
 src/preflight.rs: replace == with != in check_existing_service
-src/preflight.rs: replace == with != in check_existing_service
 src/preflight.rs: replace apply -> Result<String, String> with Ok("xyzzy".into())
 src/preflight.rs: replace apply -> Result<String, String> with Ok(String::new())
 src/preflight.rs: replace check_existing_service with ()
@@ -195,8 +194,6 @@ src/preflight.rs: replace running_service_port -> Option<u16> with Some(0)
 src/preflight.rs: replace running_service_port -> Option<u16> with Some(1)
 src/preflight.rs: replace zone_identifier -> String with "xyzzy".into()
 src/preflight.rs: replace zone_identifier -> String with String::new()
-src/preflight.rs: replace | with & in check_existing_service
-src/preflight.rs: replace | with ^ in check_existing_service
 src/probe.rs: replace > with >= in run_once
 src/rules.rs: delete ! in run_rules_enforcer
 src/rules.rs: replace != with == in run_rules_enforcer

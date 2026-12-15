@@ -887,3 +887,59 @@ fn nothing_promises_that_a_word_never_reaches_windows_own_programs() {
         );
     }
 }
+
+/// No page a parent follows may still say the child must be a standard user.
+///
+/// The lock and the password gate exist because the owner's child is a local administrator and
+/// stays one, so a page that calls that setup unprotectable tells the parent to do the opposite of
+/// what they chose. The rewrite reached the README and the security notes and missed the install
+/// guide, which the README sends a parent to first — exactly the gap a list of files closes. The
+/// remote-access pages are left out on purpose: remoting is a different question, and there an
+/// administrator child really does defeat it.
+#[test]
+fn no_parent_page_still_says_the_child_must_be_a_standard_user() {
+    const STALE: [&str; 5] = [
+        "rests on one assumption",
+        "an administrator can undo any of this",
+        "must be a **standard user**",
+        "the managed account is a standard user",
+        "is meaningless against a local admin",
+    ];
+    for file in [
+        "README.md",
+        "site/index.html",
+        "docs/SECURITY.md",
+        "docs/WINDOWS-TESTING.md",
+    ] {
+        let text = collapse_whitespace(&repo(file)).to_lowercase();
+        for stale in STALE {
+            assert!(
+                !text.contains(&stale.to_lowercase()),
+                "{file} still says `{stale}`; with the service lock a child who is an \
+                 administrator is a supported setup — say a standard account is the stronger one"
+            );
+        }
+    }
+}
+
+/// The remote update runs `install` over PowerShell remoting, where there is no terminal to type
+/// into, so the password gate refuses at once unless the procedure answers it. It used to say
+/// `install` "prompts … the same as it does locally", which stopped being possible when the gate
+/// arrived.
+#[test]
+fn the_remote_update_answers_the_password_gate() {
+    let doc = repo("docs/REMOTE-UPDATE.md");
+    for needed in ["$env:NESTWATCH_CURRENT_PASSWORD", "$env:NESTWATCH_PASSWORD"] {
+        assert!(
+            doc.contains(needed),
+            "docs/REMOTE-UPDATE.md's install step does not set `{needed}`; over remoting nothing \
+             can be typed, so `install` would refuse"
+        );
+    }
+    assert!(
+        !collapse_whitespace(&doc).contains(
+            "prompts for a password and runs its pre-flight checks the same as it does locally"
+        ),
+        "docs/REMOTE-UPDATE.md still says `install` prompts over remoting"
+    );
+}

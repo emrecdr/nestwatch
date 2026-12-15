@@ -1608,8 +1608,8 @@
                     <template x-for="(e, i) in audit" :key="i">
                       <tr :class="e.event === 'auth_failure' ? 'text-error' : ''">
                         <td class="whitespace-nowrap" x-text="fmtTime(e.ts)"></td>
-                        <td x-text="e.event"></td>
-                        <td class="whitespace-nowrap" x-text="e.src_ip || '—'"></td>
+                        <td x-text="auditLabel(e)"></td>
+                        <td class="whitespace-nowrap" x-text="auditSource(e)"></td>
                       </tr>
                     </template>
                     <template x-if="audit.length === 0 && !loadingAudit">

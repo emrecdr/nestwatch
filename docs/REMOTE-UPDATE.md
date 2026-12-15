@@ -241,8 +241,19 @@ gh attestation verify nestwatch.exe --repo emrecdr/nestwatch
 # 2. Copy it over the session you opened above.
 Copy-Item .\nestwatch.exe -Destination 'C:\Windows\Temp\nestwatch.exe' -ToSession $s
 
-# 3. Install. This stops the service, replaces the binary, and starts it again.
-Invoke-Command -Session $s { C:\Windows\Temp\nestwatch.exe install }
+# 3. Install. This stops the service, replaces the binary, and starts it again. Over remoting
+#    there is nothing to type into, so the two passwords `install` asks for at the PC are passed
+#    in: your current dashboard password (or your recovery code), and the password to set (the
+#    same one again is fine). Read-Host keeps both out of your PowerShell history.
+$current = Read-Host 'Current dashboard password (or recovery code)' -AsSecureString
+$new = Read-Host 'Dashboard password to set' -AsSecureString
+Invoke-Command -Session $s -ArgumentList $current, $new -ScriptBlock {
+    param($current, $new)
+    $env:NESTWATCH_CURRENT_PASSWORD = [Net.NetworkCredential]::new('', $current).Password
+    $env:NESTWATCH_PASSWORD = [Net.NetworkCredential]::new('', $new).Password
+    C:\Windows\Temp\nestwatch.exe install
+    Remove-Item Env:NESTWATCH_CURRENT_PASSWORD, Env:NESTWATCH_PASSWORD
+}
 
 # 4. Confirm what is now running.
 Invoke-Command -Session $s { & 'C:\Program Files\HostHealth\host-health.exe' version }
@@ -256,9 +267,11 @@ Remove-PSSession $s
 Verify the download **before** copying it, on the machine where you can read the output. That is
 the only point in this sequence where a tampered binary can still be caught.
 
-`install` prompts for a password and runs its pre-flight checks the same as it does locally, so
-watch what it prints rather than assuming it worked. Enforcement is off for the few seconds
-between stop and start.
+`install` runs its pre-flight checks the same as it does locally, so watch what it prints rather
+than assuming it worked. It cannot ask anything over remoting, which is why step 3 hands it both
+passwords: a wrong or missing current password is refused at once, with nothing changed. If you
+typed the recovery code, the new one it prints is in this output — write it down. Enforcement is
+off for the few seconds between stop and start.
 
 ---
 

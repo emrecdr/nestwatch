@@ -55,8 +55,6 @@ pub enum Remedy {
     MakeNetworkPrivate,
     /// Strip the downloaded-from-the-internet mark from this file.
     UnblockFile(std::path::PathBuf),
-    /// Set a disabled service back to automatic start.
-    EnableService,
 }
 
 /// One precondition that is not met.
@@ -181,21 +179,6 @@ pub fn apply(remedy: &Remedy) -> Result<String, String> {
                 return Err("the command ran but the network is still Public".into());
             }
             Ok("network set to Private".into())
-        }
-
-        Remedy::EnableService => {
-            let out = std::process::Command::new(crate::syspath::system32("sc.exe"))
-                .args(["config", crate::service::SERVICE_NAME, "start=", "auto"])
-                .output()
-                .map_err(|e| format!("could not run sc.exe: {e}"))?;
-            if out.status.success() {
-                Ok("service set to start automatically".into())
-            } else {
-                Err(format!(
-                    "sc.exe refused it: {}",
-                    crate::syspath::tool_output(&out)
-                ))
-            }
         }
     }
 }
@@ -551,15 +534,15 @@ fn check_system_tools(out: &mut Vec<Finding>) {
     }
 }
 
-/// A leftover service in a state that will make this install fail.
+/// A leftover service in a state that may make this install fail.
 ///
-/// Both of these were hit on a real machine, one after the other: a service still being deleted
-/// (1072) refuses every configuration call, and a service left Disabled by a half-finished
-/// removal refuses to start (1058). Each aborted the install partway, after the binary had
-/// already been overwritten.
+/// A service still being deleted (1072) refuses every configuration call, and one still stopping
+/// may hold the binary open. A service left Disabled used to be a blocker here too, because it
+/// refuses to start (1058) and aborted the install at its last step; the upgrade now sets it back
+/// to automatic start itself (`svclock::set_auto_start`), so it is no longer anything to check.
 #[cfg(windows)]
 fn check_existing_service(out: &mut Vec<Finding>) {
-    use windows_service::service::{ServiceAccess, ServiceStartType, ServiceState};
+    use windows_service::service::{ServiceAccess, ServiceState};
     use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 
     let Ok(manager) =
@@ -569,34 +552,12 @@ fn check_existing_service(out: &mut Vec<Finding>) {
     };
     let name = crate::service::SERVICE_NAME;
 
-    let Ok(svc) = manager.open_service(
-        name,
-        ServiceAccess::QUERY_STATUS | ServiceAccess::QUERY_CONFIG,
-    ) else {
+    let Ok(svc) = manager.open_service(name, ServiceAccess::QUERY_STATUS) else {
         // Not registered. That is the normal first-install case, and 1072 (marked for deletion)
         // also lands here on some builds -- which the query below cannot see either. The create
         // call reports that one properly now.
         return;
     };
-
-    if let Ok(cfg) = svc.query_config()
-        && cfg.start_type == ServiceStartType::Disabled
-    {
-        out.push(
-            Finding::blocker(
-                format!("the existing '{name}' service is disabled"),
-                "Windows refuses to start a disabled service (error 1058), so this install would \n\
-             register everything and then fail at the last step. It is usually left this way by \n\
-             a removal that did not finish.",
-                format!(
-                    "Re-enable it:  sc config {name} start= auto\n\
-                 Or remove it and let this install recreate it:  sc delete {name}\n\
-                 A reboot clears a deletion that is still pending."
-                ),
-            )
-            .with_remedy(Remedy::EnableService),
-        );
-    }
 
     if let Ok(status) = svc.query_status()
         && status.current_state == ServiceState::StopPending
@@ -966,7 +927,6 @@ mod tests {
         for (remedy, name) in [
             (Remedy::MakeNetworkPrivate, "MakeNetworkPrivate"),
             (Remedy::UnblockFile("nestwatch.exe".into()), "UnblockFile"),
-            (Remedy::EnableService, "EnableService"),
         ] {
             let err = apply(&remedy).expect_err("nothing can be applied off Windows");
             assert!(err.contains(name), "{err}");

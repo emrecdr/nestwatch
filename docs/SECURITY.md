@@ -10,7 +10,9 @@ partly destructive actions, the security goal is narrow and concrete:
 
 This document is the threat model and the list of protections. It is scoped to a home LAN and
 a single parent; it deliberately does **not** try to be safe against a determined attacker who
-already has administrator rights on the PC, or against the wider internet.
+already has administrator rights on the PC, or against the wider internet. Against an administrator
+who is *not* determined — a child who is a local administrator, say — it raises the bar; the
+[README's *Tamper-resistance — and its limits*](../README.md#tamper-resistance--and-its-limits) lists what one who looks up how can still do.
 
 ---
 
@@ -151,8 +153,9 @@ reachable from an integration at all.
 - **A stranger on the Wi-Fi** — a guest, a visiting friend of the child, a neighbour who
   learned the Wi-Fi password, or a compromised phone/IoT device on the LAN. This is the
   primary adversary.
-- **The child (a standard, non-admin user of the PC).** Handled mainly by the *tamper
-  resistance* model (SYSTEM service + ACLs) documented in the README; not repeated here.
+- **The child, who may be a standard user or a local administrator.** Handled mainly by the
+  *tamper resistance* model (the SYSTEM service and its lock, the password gate on `install`,
+  `uninstall` and `unlock`, and the ACLs) documented in the README; not repeated here.
   Partly handled: a child holding a paired device. A device paired with
   `--integration` can only add earned time as its own name, so a child who controls it — or who
   can reach its keychain — gains nothing beyond what the parent already granted that integration.
@@ -163,8 +166,10 @@ reachable from an integration at all.
   program, so that assumption is worth an explicit check rather than an implicit one. See
   *Supply chain*.
 
-Out of scope: an attacker with local Administrator on the PC (no software-only measure is
-reliable against that), and exposure to the public internet (the tool is LAN-only by design).
+Out of scope: a *determined* attacker with local Administrator on the PC (no software-only
+measure is reliable against that), and exposure to the public internet (the tool is LAN-only by
+design). The lock and the password gate raise the bar against an administrator who is not
+determined; the [README's *Tamper-resistance — and its limits*](../README.md#tamper-resistance--and-its-limits) says how far.
 
 ---
 
@@ -628,11 +633,14 @@ parent is now told it is happening.
    LocalSubnet rule to apply. `install` warns if it couldn't add or read back the rule; heed
    that warning (the app-layer allowlist still protects you, but the firewall is the outer
    layer).
-4. **Standard user** — confirm the child's Windows account is a *standard* user, not an
-   administrator; the tamper resistance depends on it.
+4. **Administrators** — know whether the child's Windows account is one (`doctor` lists them). A
+   standard account is the stronger setup; if the child is an administrator, the service lock and
+   the password gate raise the bar against one who is not determined, and the
+   [README's *Tamper-resistance — and its limits*](../README.md#tamper-resistance--and-its-limits) lists what they do not stop.
 5. **Run `nestwatch doctor`** — it checks all of the above that can be checked automatically (the
-   service, the listening port, the firewall rule and its scope, the network profile, certificate
-   expiry, whether anything is actually being enforced, and who the local administrators are) and
+   service and whether it is locked, the listening port, the firewall rule and its scope, the
+   network profile, certificate expiry, whether anything is actually being enforced, and who the
+   local administrators are) and
    prints a fix under anything wrong. Run it elevated: the data directory is locked to
    Administrators, so an ordinary console can't read the config or certificate and those checks
    are reported as unknown rather than guessed at.
@@ -1145,4 +1153,5 @@ enforcer's state: locking the screen (`Win+L`) no longer earns a fresh grace per
   arrives while there is still a page to put it on. The fix is still manual: re-run `install`.
 - **A wedged enforcer is reported but not repaired.** A panic restarts the service, but a tick that
   hangs leaves enforcement off until someone looks at the dashboard or runs `doctor`. See O4.
-- **Local administrator on the PC** can defeat any of this — out of scope by design.
+- **A determined local administrator on the PC** can defeat any of this — out of scope by design;
+  the lock and the password gate only raise the bar. See the [README's *Tamper-resistance — and its limits*](../README.md#tamper-resistance--and-its-limits).

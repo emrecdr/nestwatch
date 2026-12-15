@@ -42,7 +42,7 @@ use common::{PASSWORD, app_with_audit_file, body_json, crate_sources, get, login
 /// to do with the module they live in: the first is only recorded when the submission was
 /// **accepted**, and acceptance is capped at `timereq::MAX_PENDING` until a parent resolves one; the
 /// second is only recorded on a **valid** code, of which at most `timecode::MAX_ACTIVE_CODES` exist.
-const CLASSIFIED: [(&str, bool); 40] = [
+const CLASSIFIED: [(&str, bool); 45] = [
     // auth.rs — the only module where an unauthenticated caller reaches a writer.
     ("\"auth_failure\"", true), // no credential at all; 5/min/IP from the login limiter
     ("\"pair_failed\"", true),  // no credential; coalesced onto the lockout, so 1/min/IP
@@ -99,6 +99,15 @@ const CLASSIFIED: [(&str, bool); 40] = [
     ("\"session_revoked\"", false),
     ("\"password_change_failed\"", false),
     ("\"password_changed\"", false),
+    // install.rs — the password gate on `install`, `uninstall` and `unlock`. Each needs a local
+    // administrator at a console on the PC; none is reachable from the LAN.
+    ("\"maintenance_refused\"", false),
+    ("\"recovery_code_used\"", false),
+    ("\"password_reset\"", false), // install --forgot-password, the same console and rights
+    ("\"protection_unlocked\"", false), // `nestwatch unlock`, after the same gate
+    // service.rs, once as the service starts: at most one row per start, and a start needs the
+    // SCM, which only an administrator on the PC can ask for.
+    ("\"lock_restored\"", false),
 ];
 
 /// The event tag of every `audit.record(...)` call in production source, with where it was found.

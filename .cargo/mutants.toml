@@ -21,6 +21,7 @@ exclude_globs = [
   "src/control/windows.rs",
   "src/service.rs",
   "src/session.rs",
+  "src/svclock.rs",
   "src/syspath.rs",
   "src/watcher.rs",
 ]
@@ -32,6 +33,10 @@ exclude_globs = [
 # to is `prompt_with`, which takes them from a closure and is tested in full; this excludes only the
 # function that touches the terminal. The same reasoning as the modules above: what nothing can kill
 # is excluded, not carried as debt.
+#
+# `prompt_for_current_secret`, the password gate's question, is the same case: it only hands the
+# real terminal to `ask_current_with`, which is tested in full.
 exclude_re = [
   "replace prompt_for_password -> ",
+  "replace prompt_for_current_secret -> ",
 ]

@@ -193,8 +193,20 @@ jobs:
   # **Blocking, not advisory.** A surviving mutant is a specific, located, actionable claim — "this
   # line can be changed and nothing notices" — unlike a coverage percentage, which is why a
   # coverage *gate* is declined in `DECLINED-OPTIONS.md` and this is not. When a mutant is genuinely
-  # equivalent (a change with no observable behaviour, so no test could kill it) mark that function
-  # `#[cfg_attr(test, mutants::skip)]` with a comment saying why, rather than widening the job.
+  # equivalent (a change with no observable behaviour, so no test could kill it), add its name to
+  # `.cargo/mutants-baseline.txt` under a `#` line saying why, rather than widening the job. Not
+  # `#[cfg_attr(test, mutants::skip)]`, which this comment used to recommend: cargo-mutants honours
+  # it only with the `mutants` crate as a regular dependency of the shipped binary, which this
+  # project does not take, and `cfg_attr(any(), …)` — which would need none — is not honoured.
+  #
+  # **Judged against `.cargo/mutants-baseline.txt`, exactly as each weekly shard is.** This job runs
+  # on Linux, where a `#[cfg(windows)]` function in a file that also holds cross-platform code is
+  # never compiled, so every mutant inside one survives — no test here can see it. Failing on any
+  # survivor meant any edit to such a function could never pass (it was `O111`). Survivors are now
+  # compared by name, line and column stripped, against the baseline the weekly run already keeps,
+  # and only a name the baseline lacks fails. The cost is stated rather than hidden: a new gap whose
+  # name matches a line the baseline already holds passes here. The weekly run still counts every
+  # survivor, so it is caught there.
   mutants:
     # Not on the weekly run (nothing changed since the last one, so the diff is empty) and not on
     # tags (a tag points at a commit `push` already tested; re-testing it proves nothing new).
@@ -293,8 +305,25 @@ jobs:
             total=$(jq 'length' mutants.out/mutants.json 2>/dev/null || echo "?")
             msg="out of time after $tested of $total mutants; the weekly run tests the rest"
             echo "::error::$msg"
+            exit "$status"
           fi
-          exit "$status"
+          # 2 means some mutants survived and 3 that some timed out: results, judged against the
+          # baseline below. Anything else non-zero — 1, a usage error; 4, the tests already failing
+          # before any mutation; 70, an internal error — means nothing was tested.
+          case "$status" in 0|2|3) ;; *) exit "$status" ;; esac
+          # The comparison `mutants-weekly.yml` runs per shard, unchanged; its comments say why
+          # each part is the way it is.
+          export LC_ALL=C
+          sed -E 's/^([^:]+):[0-9]+:[0-9]+: /\1: /' mutants.out/missed.txt mutants.out/timeout.txt \
+            | sort > survivors.txt
+          { grep -v -e '^#' -e '^$' .cargo/mutants-baseline.txt || true; } | sort > known.txt
+          comm -23 survivors.txt known.txt > new.txt
+          if [ -s new.txt ]; then
+            echo "::error::$(wc -l < new.txt) new survivor(s), not in .cargo/mutants-baseline.txt"
+            cat new.txt
+            exit 1
+          fi
+          echo "$(wc -l < survivors.txt) survivor(s) in this diff, all already in the baseline."
       - if: always()
         uses: actions/upload-artifact@v7
         with:

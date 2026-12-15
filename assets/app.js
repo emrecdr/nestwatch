@@ -524,6 +524,13 @@ const UI = {
     actShowEveryApp: "Show all apps",
     actAppsHeading: "Apps ({})",
     actHowToRead: "Each bar is the time that counted toward the daily limit. Its colours show which app was in front while someone was at the keyboard; the other apps, and time with no app in front, are Other. Choose a bar to open that day, or an app to see it on its own.",
+    // Recent access: rows the PC itself writes, which carry no address. See LOCAL_EVENT_KEYS.
+    evMaintenanceRefused: "Wrong password at the PC ({})",
+    evRecoveryCodeUsed: "Recovery code used at the PC ({})",
+    evPasswordReset: "Password reset at the PC; every device signed out",
+    evProtectionUnlocked: "Service unlocked at the PC",
+    evLockRestored: "Service lock was off; put back when it started",
+    thisPc: "This PC",
   },
   nl: {
     signInToContinue: "Meld je aan om verder te gaan",
@@ -881,6 +888,12 @@ const UI = {
     actShowEveryApp: "Alle apps tonen",
     actAppsHeading: "Apps ({})",
     actHowToRead: "Elke balk is de tijd die meetelde voor de daglimiet. De kleuren tonen welke app op de voorgrond stond terwijl er iemand achter het toetsenbord zat; de overige apps, en tijd zonder app op de voorgrond, vallen onder Overig. Kies een balk om die dag te openen, of een app om alleen die te zien.",
+    evMaintenanceRefused: "Verkeerd wachtwoord op de pc ({})",
+    evRecoveryCodeUsed: "Herstelcode gebruikt op de pc ({})",
+    evPasswordReset: "Wachtwoord opnieuw ingesteld op de pc; elk apparaat afgemeld",
+    evProtectionUnlocked: "Service ontgrendeld op de pc",
+    evLockRestored: "Vergrendeling van de service stond uit; teruggezet bij het starten",
+    thisPc: "Deze pc",
   },
   tr: {
     signInToContinue: "Devam etmek için giriş yapın",
@@ -1242,7 +1255,26 @@ const UI = {
     actShowEveryApp: "Tüm uygulamaları göster",
     actAppsHeading: "Uygulamalar ({})",
     actHowToRead: "Her çubuk, günlük sınıra sayılan süredir. Renkler, biri klavyenin başındayken hangi uygulamanın önde olduğunu gösterir; diğer uygulamalar ve önde hiçbir uygulamanın olmadığı süre Diğer'e girer. O günü açmak için bir çubuk, yalnızca onu görmek için bir uygulama seçin.",
+    evMaintenanceRefused: "Bilgisayarda yanlış parola ({})",
+    evRecoveryCodeUsed: "Bilgisayarda kurtarma kodu kullanıldı ({})",
+    evPasswordReset: "Bilgisayarda parola sıfırlandı; tüm cihazların oturumu kapatıldı",
+    evProtectionUnlocked: "Bilgisayarda hizmetin kilidi açıldı",
+    evLockRestored: "Hizmet kilidi kaldırılmıştı; hizmet başlarken yeniden kilitlendi",
+    thisPc: "Bu bilgisayar",
   },
+};
+
+// Recent access rows the PC itself writes — the password gate on `install`, `uninstall` and
+// `unlock`, the recovery code, a password reset, `unlock` itself, and the lock the service put back
+// at start-up — and the string that names each. They carry no address, because nobody reached
+// them over the network: the source column says "This PC" for them, and "—" stays for a row that
+// should have had an address and did not. Every other event keeps its tag, as before.
+const LOCAL_EVENT_KEYS = {
+  maintenance_refused: "evMaintenanceRefused",
+  recovery_code_used: "evRecoveryCodeUsed",
+  password_reset: "evPasswordReset",
+  protection_unlocked: "evProtectionUnlocked",
+  lock_restored: "evLockRestored",
 };
 // Stryker restore all
 // Register the component under a name Alpine can look up.
@@ -1694,6 +1726,19 @@ function app() {
     // together at the call site.
     tf(key, ...values) {
       return values.reduce((text, value) => text.replace("{}", value), this.t(key));
+    },
+
+    // An audit row's event, named. The PC's own rows get a sentence in this device's language,
+    // with the command they came from where there is one; every other row keeps its tag.
+    auditLabel(e) {
+      const key = LOCAL_EVENT_KEYS[e.event];
+      return key ? this.tf(key, e.command || "?") : e.event;
+    },
+
+    // Where an audit row came from: its address, "This PC" for the rows the PC writes itself, and
+    // "—" for a row that should have had an address and did not.
+    auditSource(e) {
+      return e.src_ip || (LOCAL_EVENT_KEYS[e.event] ? this.t("thisPc") : "—");
     },
 
     // Switch the dashboard's language and remember it on this device only.

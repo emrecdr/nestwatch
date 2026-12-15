@@ -12,13 +12,14 @@ Run through it once on his PC after installing.
 
 ## Short on time? Do these nine first
 
-The full list is 266 items, which is why it keeps not happening. These nine are the ones whose
+The full list is 276 items, which is why it keeps not happening. These nine are the ones whose
 answers change what you'd do next — about fifteen minutes, and worth more than the rest combined.
 Each links to its full entry below.
 
-1. **Is his account a standard user?** (§0) — `net localgroup Administrators`. If he is listed,
-   stop: every other check on this list is measuring something that a local administrator can
-   simply undo, and the honest fix is to change the account type first.
+1. **Is his account an administrator?** (§0) — `net localgroup Administrators`. A standard account
+   is still the stronger setup. If he is listed, the service lock and the password gate are what
+   keep Nestwatch running, so do §H16 next, and read the README's *Tamper-resistance* limits for
+   what an administrator who looks up how can still undo.
 2. **The question in the private operational notes.** It decides whether a reboot bypasses
    everything here. If the answer is bad, one install-time change fixes it — and nothing else on
    this list matters until you know.
@@ -76,9 +77,9 @@ failures rather than being surprised by them.
 - [ ] **Confirm which build you are looking at:** `nestwatch.exe version` (or `doctor`, whose
       report leads with it). Worth doing first on a machine you visit rarely — every check below
       is about *this* build, and it is also how you tell whether a given security fix is present.
-- [ ] **His account is a *standard* user, not an administrator.** Check:
-      `net localgroup Administrators` — his username must **not** be listed. (Tamper-resistance
-      is meaningless against a local admin.)
+- [ ] **Know whether his account is an administrator.** Check: `net localgroup Administrators`. A
+      standard account is the stronger setup. If he is listed, the lock (§H16) is what keeps the
+      service running, and the README's *Tamper-resistance* section lists what it does not stop.
 - [ ] **The PC's network is set to *Private*** (Settings → Network → properties). The firewall
       rule is scoped to `private,domain`; on a "Public" network it won't match.
 - [ ] You have `nestwatch.exe` (from CI artifact, a release tag, or a cross-build).
@@ -192,8 +193,8 @@ failures rather than being surprised by them.
       toggle only while Live is on, and changing one keeps the view running rather than switching
       it off.
 - [ ] **The picture says how old it is.** With Live on, a line under it reads "updated Ns ago" and
-      counts up on its own. Now **stop the service** (`sc stop HostHealthService`) with Live still
-      on: the line must turn red and read "not updating — last frame …". This is the whole point of
+      counts up on its own. Now **stop the service** (`nestwatch unlock`, then
+      `sc stop HostHealthService`) with Live still on: the line must turn red and read "not updating — last frame …". This is the whole point of
       it. A frozen live view and a child sitting still are the same picture, and before this the
       last good frame simply stayed on screen with the toggle still lit.
 - [ ] **Expand fetches a sharper frame, and *stays* sharp.** With Live running, click the picture
@@ -241,8 +242,8 @@ failures rather than being surprised by them.
 - [ ] **The "when the PC was in use today" strip matches reality.** Sign in and out a couple of
       times during the day, then compare the strip against what actually happened. Two specific
       checks beyond "there are bars": pause the rules mid-session and confirm the bar *ends* there
-      rather than running on, and stop the service mid-session (`sc stop HostHealthService`) then
-      restart it — that session's end is unknowable and must appear as a thin gold marker, never as
+      rather than running on, and stop the service mid-session (`nestwatch unlock`, then
+      `sc stop HostHealthService`) then restart it — that session's end is unknowable and must appear as a thin gold marker, never as
       a bar stretching to the restart.
 - [ ] **A new app is called out after it is first used.** Install something the child has never
       run (or rename a copy of an existing exe), open it for a few minutes, and let the day roll
@@ -570,7 +571,8 @@ this PC**, which is the half that matters and the half only you can do.
       time** card shows no warning banner.
 - [ ] **The banner appears when the dashboard loses the service** — and this *is* stageable now,
       unlike in earlier versions. Open the dashboard on your phone and leave it open. As admin,
-      `sc stop HostHealthService`. Within a minute (the page refreshes itself on a timer) the card
+      `nestwatch unlock`, then `sc stop HostHealthService`. Within a minute (the page refreshes
+      itself on a timer) the card
       must show **"Enforcement may not be running. The dashboard could not reach the service to
       ask."** Start the service again and the banner must clear on the next refresh.
       **If the banner does not appear, that is the bug this release fixed reappearing**, and it is
@@ -703,10 +705,12 @@ reproduce on an idle test machine.
       the previous service was restarted, and the update silently did not apply.
 - [ ] **The old helper is gone and exactly one new one replaced it.** After the update, Task Manager
       shows one `helper --watch`, with a **different PID** from the one you noted.
-- [ ] **Stopping the service leaves no helper behind.** `sc stop HostHealthService`, wait ~40 s
+- [ ] **Stopping the service leaves no helper behind.** `nestwatch unlock`, then
+      `sc stop HostHealthService`, wait ~40 s
       (longer than one 30-second emit), and confirm **no** `host-health.exe` is running as HIM. It
       used to survive forever, holding a desktop hook and writing into a dead pipe.
-- [ ] **Restarting the service twice does not accumulate helpers.** `sc stop` / `sc start`, twice.
+- [ ] **Restarting the service twice does not accumulate helpers.** `nestwatch unlock`, `sc stop`,
+      `sc start` — twice, since every start puts the lock back.
       Exactly one `helper --watch` at the end, never three.
 - [ ] **Uninstall completes with him signed in.** `uninstall` must remove
       `C:\Program Files\HostHealth` **and print `Uninstalled.`** — the whole directory gone, not a
@@ -810,9 +814,9 @@ download page and the behaviour below has never executed on the platform it was 
 **The heading spans a range because nothing has left this section.** The rule below says to move
 verified items out at each release, and no item has ever been verified — no commit in this
 repository's history has ever recorded a ticked box in this file, in any section. So H has
-accumulated rather than turned over: 88 items across §H1–§H15, where it held 83 at §H14's writing,
-76 at §H13's, 66 at `v0.12.1`, 61 at `v0.11.0`, 59 at `v0.10.0`, 53 before that release's work
-began, 45 at `v0.9.0`, 38 at `v0.8.0` and 32 at `v0.7.0`. The one thing that improved at `v0.8.0` is
+accumulated rather than turned over: 98 items across §H1–§H16, where it held 88 at §H15's writing,
+83 at §H14's, 76 at §H13's, 66 at `v0.12.1`, 61 at `v0.11.0`, 59 at `v0.10.0`, 53 before that
+release's work began, 45 at `v0.9.0`, 38 at `v0.8.0` and 32 at `v0.7.0`. The one thing that improved at `v0.8.0` is
 that its headline feature arrived *with* its checklist item (§H8) instead of being added to the list
 later or not at all, which is the failure 0.6.0 and 0.7.0 made until §H13 caught up with them.
 
@@ -875,7 +879,7 @@ item, and is left as written; H is the only section whose whole meaning is *not 
       need an elevated console.
 - [ ] **It is written to disk, not just to memory.** After re-anchoring, `type
       C:\ProgramData\HostHealth\config.json` as admin and confirm `tz_zone` matches. Then restart
-      the service (`sc stop` / `sc start` as admin) and re-run `doctor`: still `[ok]`. A value that
+      the service (`nestwatch unlock`, then `sc stop` / `sc start` as admin) and re-run `doctor`: still `[ok]`. A value that
       only lived in the running process would pass every check above and be lost on the next reboot.
 - [ ] **The child cannot reach it.** As HIM, browse to `https://<pc>:8443/api/re-anchor` — must not
       act (a `GET` is not routed; there is no unauthenticated path). The automated test covers both
@@ -1068,7 +1072,8 @@ is launched directly, not through `cmd.exe`.
       reason the period reads `usage_state.json` rather than a session start, and a sign-out is the
       one way to tell the two apart.
 - [ ] **A stopped scheduler says so, on the card that owns it.** With a probe configured, kill the
-      service (`sc stop HostHealthService`) with the dashboard open in another browser, wait three
+      service (`nestwatch unlock`, then `sc stop HostHealthService`) with the dashboard open in
+      another browser, wait three
       minutes, and reload from a machine that can still reach it — or simply read the card after a
       restart that fails. The line under *Check from this PC* must lead with *This PC has stopped
       checking …* — then, for an integration with no gate, *Limits still apply; only earning has
@@ -1220,7 +1225,8 @@ integration items need its pairing link and `curl.exe`, run from another device 
       integration's reward once, not twice. The reward comes from the PC's own registry, which is
       why the body is empty.
 - [ ] **The once-a-day rule survives a restart.** After the item above, restart the service from an
-      elevated console (`sc stop HostHealthService`, then `sc start HostHealthService`) and send the
+      elevated console (`nestwatch unlock`, `sc stop HostHealthService`, then
+      `sc start HostHealthService`) and send the
       same request again. **Expect** no second grant. That proves the day's latch is on the PC's
       disk, not in memory.
 - [ ] **A retried grant gets its first answer.** Send the request twice more with `-H
@@ -1310,6 +1316,68 @@ tested over HTTP (`tests/screentime_period.rs`); none of it has run on the PC.
       in front and, when chosen, the time that counted toward its limit. That proves moving the
       lists off the Today card left its limit rows working.
 
+### H16. The service lock, the password gate and the two ways back (new in the next release)
+
+`install` now locks HostHealthService, so Stop, Disabled and `sc delete` are refused even to an
+administrator, and it asks for the dashboard password — or the one-time recovery code it prints —
+before it changes or removes an existing setup. `nestwatch unlock` lifts the lock; the service puts
+it back whenever it starts. Tested off Windows as far as a machine without services allows
+(`src/protection.rs`, `tests/cli.rs`); the lock itself has never run on the PC.
+
+- [ ] **A fresh install locks the service and prints a recovery code.** If an older version is
+      installed, run `sc sdshow HostHealthService` first and keep the output; then install, and
+      run it again. **Expect** a `Recovery code: XXXX-XXXX-XXXX-XXXX` line at the end of `install`,
+      and the `D:` part afterwards to hold exactly these four entries, in any order:
+      `D:(A;;CCDCLCSWRPWPDTLOCRRCWD;;;SY)(A;;CCLCSWRPLOCRRCWD;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)`.
+      An `S:` part after it is not touched. The output from before should be Windows' default,
+      `D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)`.
+      `doctor` says *is locked*, and Recent access has **no** *Service lock was off* row. That
+      proves `install` locks the service before starting it, so the start finds nothing to put back.
+- [ ] **Stop, Disabled and delete are refused, even to you.** From an elevated console: Services →
+      HostHealthService → **Stop**; then its startup type → Disabled; then
+      `sc delete HostHealthService`. **Expect** *Access is denied* each time (`sc` says error 5)
+      and the service still running. Then Task Manager → Details → `host-health.exe` → **End task**:
+      **expect** it back within about 5 seconds. That proves the lock holds against an
+      administrator, and that ending the process, which no lock can refuse, is still undone.
+- [ ] **`unlock` lifts it, and the next start puts it back.** `nestwatch unlock`, and give the
+      password. **Expect** *Unlocked*, and `sc stop HostHealthService` to work. Then
+      `sc start HostHealthService` and `sc sdshow HostHealthService`. **Expect** the locked string
+      from the first item, `doctor` to say *is locked*, and in Recent access a *Service lock was
+      off; put back when it started* row after the *Service unlocked at the PC* row. That proves the
+      service relocks itself, and that the lock never shut SYSTEM out of its own service.
+- [ ] **An upgrade asks for the password and leaves the service locked.** Run `install` over the
+      existing setup and give the password when asked for the *current* one. **Expect** it to
+      finish, `doctor` to say *is locked*, and no new *Service lock was off* row. Run it again and
+      type a wrong password three times: **expect** a refusal, nothing changed (the dashboard still
+      takes the old password), and one *Wrong password at the PC (install)* row.
+- [ ] **The recovery code works once, in place of the password.** Run `install` and type the
+      recovery code (any case, with or without dashes) when asked for the current password.
+      **Expect** it to finish with your rules intact, a **new** code printed at the end, and a
+      *Recovery code used at the PC (install)* row. Run `install` once more with the **old** code:
+      **expect** a refusal. That proves a code works once and is replaced at once.
+- [ ] **Uninstall asks first and leaves nothing behind.** `nestwatch uninstall`, and give the
+      password. **Expect** *Uninstalled.*, `sc query HostHealthService` to say it does not exist,
+      and `C:\Program Files\HostHealth` gone. That proves `uninstall` lifts the lock before it
+      removes the service.
+- [ ] **Headless runs take the variable, and refuse without it rather than wait.** Set
+      `$env:NESTWATCH_CURRENT_PASSWORD` to the password (and `$env:NESTWATCH_PASSWORD` for
+      `install`), then run `cmd /c "nestwatch.exe install < NUL"`, the same for `unlock`, and last
+      for `uninstall`. **Expect** each to finish without asking anything. Reinstall, clear the
+      variable, and run `cmd /c "nestwatch.exe uninstall < NUL"`: **expect** it to stop at once
+      with a message naming `NESTWATCH_CURRENT_PASSWORD`, not to wait for typing.
+- [ ] **`--forgot-password` gets you back knowing neither secret, and you notice.** With the phone
+      signed in, run `install --forgot-password`. **Expect** no question about the current
+      password, only a new one; then: the new password works, and the old one and the old recovery
+      code do not; the phone is signed out and signs back in by scanning the printed QR; the rules
+      are intact; a new recovery code is printed; and one *Password reset at the PC; every device
+      signed out* row.
+- [ ] **Three wrong answers end by naming both ways back.** Run `nestwatch unlock` and type three
+      wrong passwords. **Expect** *That is neither the password nor the recovery code.* after each,
+      and a refusal that names the recovery code and `nestwatch install --forgot-password`.
+- [ ] **A reboot keeps the lock and adds nothing.** Restart the PC. **Expect** `doctor` to say
+      *is locked* and no new row in Recent access. That proves a normal start finds the lock in
+      place and records nothing.
+
 ## Troubleshooting
 
 - **Can't connect from another device** → network is likely "Public"; set it to Private, or
@@ -1333,5 +1401,6 @@ tested over HTTP (`tests/screentime_period.rs`); none of it has run on the PC.
   use an admin account.
 - **Install fails "icacls … refusing to continue"** → the ACL step failed for another reason; the
   step is intentionally fatal so a half-hardened install never claims success.
-- **`sc stop` works as him** → his account is an administrator. Make it a standard user
-  (Settings → Accounts, or `net localgroup Administrators <user> /delete`).
+- **`sc stop` works** → the lock is off: `doctor` says *is not locked*. `install` puts it back, and
+  so does the service's next start, which leaves a *Service lock was off* row in Recent access. If
+  those rows keep appearing, someone is lifting it — see the README's *Tamper-resistance* limits.
