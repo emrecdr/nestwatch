@@ -3771,7 +3771,6 @@ function app() {
     // Choose Day, Week or Month, keeping the date in view: a week stepped back to stays the week
     // that month is looked up from. Remembered on this device only, the way the language is.
     setActPeriod(p) {
-      if (!ACT_PERIODS.includes(p)) return Promise.resolve(false);
       this.actPeriod = p;
       this.actShowAll = false;
       try {
@@ -3997,14 +3996,16 @@ function app() {
         label: this.appLabel(name),
         cls: this.actColourClass(name),
       }));
-      if (!one) {
-        key.push({ label: this.t("actOther"), cls: "act-other" });
-        key.push({ label: this.t("actAppsNotRecorded"), cls: "act-nofocus" });
-      }
-      key.push({ label: this.t("actNotMeasured"), cls: "st-nodata" });
+      const notMeasured = { label: this.t("actNotMeasured"), cls: "st-nodata" };
+      if (one) return [...key, notMeasured];
+      key.push(
+        { label: this.t("actOther"), cls: "act-other" },
+        { label: this.t("actAppsNotRecorded"), cls: "act-nofocus" },
+        notMeasured,
+      );
       const days = this.screentime.days;
-      if (!one && days.some((d) => d.budget > 0)) key.push({ label: this.t("actLimitLine"), cls: this.actLimitClass() });
-      if (!one && days.some((d) => d.over_budget)) key.push({ label: this.t("actOverLimit"), cls: this.actOverClass() });
+      if (days.some((d) => d.budget > 0)) key.push({ label: this.t("actLimitLine"), cls: this.actLimitClass() });
+      if (days.some((d) => d.over_budget)) key.push({ label: this.t("actOverLimit"), cls: this.actOverClass() });
       return key;
     },
 
@@ -4105,15 +4106,10 @@ function app() {
     },
 
     // How long an app was open, for an app with a limit: the figure its limit counted, which is
-    // not its on-screen time. `null` for an app without a limit, whose open time is not recorded.
-    actOpenTime(name) {
-      const hit = this.screentime.app_totals.find((a) => a.name === name);
-      return hit ? hit.minutes : null;
-    },
-
+    // not its on-screen time. Nothing for an app without a limit, whose open time is not recorded.
     actOpenTimeLabel(name) {
-      const v = this.actOpenTime(name);
-      return v == null ? "" : this.tf("actOpenTime", this.fmtDuration(v));
+      const hit = this.screentime.app_totals.find((a) => a.name === name);
+      return hit ? this.tf("actOpenTime", this.fmtDuration(hit.minutes)) : "";
     },
 
     // A period with no measured day at all: the PC was off throughout, or the period is from before

@@ -832,16 +832,13 @@ fn mean((total, count): (u64, usize)) -> Option<u64> {
 /// Every date from `from` to `to`, inclusive, oldest first; nothing when `from` is past `to`.
 ///
 /// `successors` rather than a loop: `succ_opt` returning `None` at the last date chrono can
-/// represent ends the walk rather than wrapping. `take` bounds it by the span even if the end
-/// test were ever wrong: turned into `>`, that test once let a one-day window run on toward that
-/// last date, millions of days, and the suite hung instead of failing (the weekly mutation run,
+/// represent ends the walk rather than wrapping. The span is the only bound, not an end test: one
+/// such test, turned into `>`, once let a one-day window run on toward that last date, millions of
+/// days, and the suite hung instead of failing (the weekly mutation run,
 /// `docs/DECLINED-OPTIONS.md` O109).
 fn dates(from: NaiveDate, to: NaiveDate) -> impl Iterator<Item = NaiveDate> {
     let span = usize::try_from((to - from).num_days().saturating_add(1)).unwrap_or(0);
-    std::iter::successors(Some(from), move |cur| {
-        cur.succ_opt().filter(|next| *next <= to)
-    })
-    .take(span)
+    std::iter::successors(Some(from), NaiveDate::succ_opt).take(span)
 }
 
 #[cfg(test)]

@@ -6,7 +6,9 @@
 use serde_json::json;
 
 mod common;
-use common::{PASSWORD, ScratchDir, body_json, get, login, test_app};
+use common::{
+    PASSWORD, ScratchDir, body_json, clear_of_midnight, get, login, seed_usage, test_app,
+};
 
 /// This week ends with today, read from the tally the enforcer keeps, in the shape every finished
 /// day has: the Activity card's Day tab shows today from it.
@@ -15,20 +17,18 @@ async fn todays_live_tally_ends_this_week() {
     let tmp = ScratchDir::new("screentime-period");
     // SAFETY: single-threaded test entry, before any data-dir access; own test binary.
     unsafe { std::env::set_var("NESTWATCH_DATA_DIR", tmp.path()) };
-    let dir = nestwatch::config::data_paths().dir;
-    std::fs::create_dir_all(&dir).expect("data folder");
 
+    clear_of_midnight();
     let today = nestwatch::config::today();
-    let mut hours = vec![0u64; 24];
-    hours[10] = 1_800;
-    let tally = json!({
-        "day": today.to_string(),
-        "total_secs": 1_800,
-        "per_app_secs": {},
-        "foreground_secs": { "roblox.exe": 1_200 },
-        "hour_secs": hours,
+    let mut hour_secs = [0u64; 24];
+    hour_secs[10] = 1_800;
+    seed_usage(&nestwatch::rules::Usage {
+        day: Some(today),
+        total_secs: 1_800,
+        foreground_secs: [("roblox.exe".to_string(), 1_200)].into(),
+        hour_secs,
+        ..Default::default()
     });
-    std::fs::write(dir.join("usage_state.json"), tally.to_string()).expect("write the tally");
 
     let app = test_app();
     let cookie = login(&app, PASSWORD).await.expect("login");

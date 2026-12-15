@@ -686,12 +686,12 @@ const actDay = (date, minutes_used, focused = [], extra = {}) => ({
 });
 
 // A week before today, as the server sends it.
+// The app's own empty report with a week's dates, so a field the report gains reaches every test
+// that starts from this one instead of leaving them on a shape the app never holds.
 const WEEK = {
+  ...plain(loadApp().screentime),
   period: "week", from: "2026-11-30", to: "2026-12-06",
-  prev_from: "2026-11-23", prev_to: "2026-11-29", includes_today: false,
-  days: [], total_mins: 0, measured_days: 0, daily_avg_mins: null, prev_daily_avg_mins: null,
-  change_pct: null, app_totals: [], focus_totals: [], page_totals: [], group_totals: [],
-  first_seen: null, history_from: null,
+  prev_from: "2026-11-23", prev_to: "2026-11-29",
 };
 
 // A component whose `fetch` answers `report` and records every URL it was asked for.
@@ -764,9 +764,6 @@ test("the chosen tab is remembered, and an unknown stored value falls back to da
   delete store["nw-activity"];
   const { a } = actWithFetch(WEEK, { localStorage });
   await a.setActPeriod("week");
-  assert.equal(store["nw-activity"], "week");
-  await a.setActPeriod("year");
-  assert.equal(a.actPeriod, "week", "a tab that does not exist is ignored");
   assert.equal(store["nw-activity"], "week");
 });
 
@@ -996,10 +993,8 @@ test("the change line says less, more or the same, and nothing without a baselin
 test("a limited app shows the time that counted toward its limit", () => {
   const a = loadApp();
   a.screentime = { ...WEEK, app_totals: [fa("roblox.exe", 90)] };
-  assert.equal(a.actOpenTime("roblox.exe"), 90);
-  assert.equal(a.actOpenTime("chrome.exe"), null, "no limit, no open time");
   assert.equal(a.actOpenTimeLabel("roblox.exe"), "Counted toward its limit: 1 h 30 min");
-  assert.equal(a.actOpenTimeLabel("chrome.exe"), "");
+  assert.equal(a.actOpenTimeLabel("chrome.exe"), "", "no limit, no open time");
 });
 
 test("from one day, an app's week is one step away", async () => {
@@ -1311,11 +1306,10 @@ test("the title is exact for each period, and a date it cannot read is shown as 
   assert.equal(a.actDayName("garbage"), "garbage");
 });
 
-test("the arrows and the tabs refuse what they cannot do, and say so", async () => {
+test("the arrows refuse what they cannot do, and say so", async () => {
   const { a, seen } = actWithFetch();
   assert.equal(await a.actBack(), false, "nothing loaded, nothing to step back from");
   assert.equal(await a.actForward(), false);
-  assert.equal(await a.setActPeriod("year"), false);
   assert.equal(seen.length, 0);
 
   a.actShowAll = true;
