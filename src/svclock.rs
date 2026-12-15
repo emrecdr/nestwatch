@@ -17,7 +17,8 @@
 
 use anyhow::{Context, Result, bail};
 use windows::Win32::Foundation::{
-    ERROR_INSUFFICIENT_BUFFER, ERROR_SERVICE_DOES_NOT_EXIST, HLOCAL, LocalFree,
+    ERROR_INSUFFICIENT_BUFFER, ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SERVICE_MARKED_FOR_DELETE,
+    HLOCAL, LocalFree,
 };
 use windows::Win32::Security::Authorization::{
     ConvertSecurityDescriptorToStringSecurityDescriptorW,
@@ -56,6 +57,19 @@ struct Opened {
     _manager: Handle,
 }
 
+/// What to do about a service that was deleted while something still held it open, the Services
+/// console usually: it stays half-there until that lets go, and refuses every change meanwhile.
+/// Also `install`'s explanation of Windows error 1072, so the two say the same thing.
+pub const BEING_DELETED: &str = "A previous copy is still being deleted, and will not finish while \
+     anything holds a handle to it. Close the Services window and Task Manager, wait a few seconds, \
+     and run install again. A reboot always clears it.";
+
+/// Whether `e` is Windows' error 1072, the state [`BEING_DELETED`] explains. Some Windows builds
+/// return it when the service is opened, and the others when its permissions are changed.
+fn being_deleted(e: &windows::core::Error) -> bool {
+    e.code() == ERROR_SERVICE_MARKED_FOR_DELETE.to_hresult()
+}
+
 /// Open `service` with `access` only. `None` when no such service is registered.
 fn open(service: &str, access: u32) -> Result<Option<Opened>> {
     // SAFETY: both names are null, meaning this machine and its active database; the call has no
@@ -71,6 +85,7 @@ fn open(service: &str, access: u32) -> Result<Option<Opened>> {
             _manager: manager,
         })),
         Err(e) if e.code() == ERROR_SERVICE_DOES_NOT_EXIST.to_hresult() => Ok(None),
+        Err(e) if being_deleted(&e) => bail!("{service}: {BEING_DELETED}"),
         Err(e) => Err(e).with_context(|| format!("opening {service}")),
     }
 }
@@ -158,16 +173,24 @@ fn apply(service: &str, sddl: &str) -> Result<bool> {
     // SAFETY: `descriptor` was allocated by the conversion with `LocalAlloc`, is not used after
     // this, and is freed once.
     let _ = unsafe { LocalFree(Some(HLOCAL(descriptor.0))) };
-    set.with_context(|| format!("changing {service}'s permissions"))?;
-    Ok(true)
+    match set {
+        Ok(()) => Ok(true),
+        Err(e) if being_deleted(&e) => bail!("{service}: {BEING_DELETED}"),
+        Err(e) => Err(e).with_context(|| format!("changing {service}'s permissions")),
+    }
+}
+
+/// `Ok` when [`apply`] found `service`, else the error that it is not installed.
+fn installed(service: &str, found: bool) -> Result<()> {
+    if found {
+        return Ok(());
+    }
+    bail!("{service} is not installed")
 }
 
 /// Put the lock on `service`: [`crate::protection::LOCKED_DACL`].
 pub fn lock(service: &str) -> Result<()> {
-    if apply(service, LOCKED_DACL)? {
-        return Ok(());
-    }
-    bail!("{service} is not installed")
+    installed(service, apply(service, LOCKED_DACL)?)
 }
 
 /// Take the lock off `service`, restoring Windows' own permissions for a new service
@@ -175,6 +198,12 @@ pub fn lock(service: &str) -> Result<()> {
 /// nothing to lift.
 pub fn lift(service: &str) -> Result<()> {
     apply(service, UNLOCKED_DACL).map(|_| ())
+}
+
+/// [`lift`] for `nestwatch unlock`, which fails when there is no such service rather than report
+/// that it unlocked one.
+pub fn unlock(service: &str) -> Result<()> {
+    installed(service, apply(service, UNLOCKED_DACL)?)
 }
 
 /// Set `service` to start automatically, changing nothing else about it.

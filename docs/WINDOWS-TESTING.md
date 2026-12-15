@@ -1358,7 +1358,8 @@ it back whenever it starts. Tested off Windows as far as a machine without servi
 - [ ] **Uninstall asks first and leaves nothing behind.** `nestwatch uninstall`, and give the
       password. **Expect** *Uninstalled.*, `sc query HostHealthService` to say it does not exist,
       and `C:\Program Files\HostHealth` gone. That proves `uninstall` lifts the lock before it
-      removes the service.
+      removes the service. Then run `nestwatch unlock` and give the password: **expect** it to say
+      *HostHealthService is not installed*, not *Unlocked*, and no *Service unlocked* row.
 - [ ] **Headless runs take the variable, and refuse without it rather than wait.** Set
       `$env:NESTWATCH_CURRENT_PASSWORD` to the password (and `$env:NESTWATCH_PASSWORD` for
       `install`), then run `cmd /c "nestwatch.exe install < NUL"`, the same for `unlock`, and last

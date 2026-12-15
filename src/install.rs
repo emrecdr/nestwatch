@@ -283,10 +283,12 @@ pub fn install() -> Result<()> {
 pub fn uninstall() -> Result<()> {
     ensure_elevated("uninstall", SERVICE_ELEVATION_REASON)?;
     let audit = audit_log();
-    gate_for("uninstall", &audit)?;
+    let purge = std::env::args().any(|a| a == "--purge");
+    // A purge deletes the code's stored hash with everything else, so a new code would open
+    // nothing: the parent would be told to write down a dud.
+    gate_for("uninstall", &audit, !purge)?;
     // Don't leave a live pairing token behind for a service that's going away.
     crate::pairing::clear(&config::data_paths().pairing);
-    let purge = std::env::args().any(|a| a == "--purge");
     let mut leftovers: Vec<Leftover> = Vec::new();
 
     remove_service(&mut leftovers)?;
@@ -303,7 +305,8 @@ pub fn uninstall() -> Result<()> {
         // is where a parent finds out it exists, even if only in time for the next machine.
         println!(
             "Purging {} — this deletes every day of recorded screen time, the pending time \
-             requests, and the certificate your devices already trust. It cannot be undone.\n\
+             requests, the certificate your devices already trust, and the password and the \
+             recovery code. It cannot be undone.\n\
              (A copy could have been saved first from the dashboard: GET /api/export while the \
              service was running.)",
             dir.display()
@@ -340,17 +343,17 @@ pub fn uninstall() -> Result<()> {
 ///
 /// Asks for the password or the recovery code first, like `uninstall`. Nothing has to remember to
 /// put the lock back: the service does it itself the next time it starts, and so does `install`.
-/// Off Windows there is no service, and it says so after the gate rather than claiming success.
+/// With no service, here or off Windows, it says so after the gate rather than claiming success.
 pub fn unlock() -> Result<()> {
     ensure_elevated(
         "unlock",
         "It changes the service's permissions, which only an elevated administrator may do.",
     )?;
     let audit = audit_log();
-    gate_for("unlock", &audit)?;
+    gate_for("unlock", &audit, true)?;
     #[cfg(windows)]
     {
-        crate::svclock::lift(crate::service::SERVICE_NAME)?;
+        crate::svclock::unlock(crate::service::SERVICE_NAME)?;
         audit.record("protection_unlocked", serde_json::json!({}));
         println!(
             "Unlocked. You can now stop or change HostHealthService. The lock comes back by itself \
@@ -730,15 +733,6 @@ const CURRENT_PASSWORD_VAR: &str = "NESTWATCH_CURRENT_PASSWORD";
 
 const CURRENT_PROMPT: &str = "Current dashboard password (or recovery code): ";
 
-/// The two ways back, named in every refusal so a parent who has forgotten is never stuck.
-const WAYS_BACK: &str = "Forgot it? Type your recovery code at this prompt instead, or run \
-     `nestwatch install --forgot-password` to set a new password (this signs every device out).";
-
-/// Added to a refusal when nothing could be asked: `rpassword` reads the console, not stdin, so a
-/// run with no console would otherwise wait for an answer nobody can type.
-const NO_TERMINAL: &str = "No terminal to ask on: set NESTWATCH_CURRENT_PASSWORD to your current \
-     dashboard password or recovery code, and run it again.";
-
 /// The audit log the service writes, so a refusal at the console shows on the dashboard.
 fn audit_log() -> crate::audit::AuditLog {
     crate::audit::AuditLog::new(config::data_paths().dir.join("audit.jsonl"))
@@ -791,6 +785,32 @@ fn gate_answer(from_env: Option<String>, stdin_is_terminal: bool) -> GateAnswer 
     }
 }
 
+/// The refusal for `command`, saying what to do next given how the question was answered, and
+/// always naming the way back that needs neither secret.
+///
+/// One text for all three used to say "type your recovery code at this prompt" after a run that
+/// never showed a prompt: the variable had answered, or there was no terminal to ask on. A parent
+/// with a forgotten variable left in a console would have been told to type into nothing.
+fn refusal(command: &str, answer: &GateAnswer) -> String {
+    const FORGOT: &str = "`nestwatch install --forgot-password` to set a new password (this signs \
+                          every device out)";
+    let next = match answer {
+        GateAnswer::Ask => {
+            format!("Forgot it? Type your recovery code at the prompt instead, or run {FORGOT}.")
+        }
+        GateAnswer::Given(_) => format!(
+            "{CURRENT_PASSWORD_VAR} is set, but to neither the password nor the recovery code. \
+             Correct it, or clear it to be asked instead (PowerShell: Remove-Item \
+             Env:{CURRENT_PASSWORD_VAR}). Forgot both? Run {FORGOT}."
+        ),
+        GateAnswer::Refuse => format!(
+            "No terminal to ask on: set {CURRENT_PASSWORD_VAR} to your current dashboard password \
+             or recovery code, and run it again. Forgot both? Run {FORGOT}."
+        ),
+    };
+    format!("`{command}` needs your current dashboard password.\n{next}")
+}
+
 /// The password gate: `command` goes ahead only for someone who knows the current dashboard
 /// password or the recovery code. [`CURRENT_PASSWORD_VAR`] answers it without a prompt; with that
 /// unset and no terminal, it refuses at once rather than waiting.
@@ -808,9 +828,13 @@ fn require_current_secret(
         std::env::var(CURRENT_PASSWORD_VAR).ok(),
         std::io::stdin().is_terminal(),
     );
-    let no_terminal = answer == GateAnswer::Refuse;
-    let matched = match answer {
-        GateAnswer::Given(secret) => check(&secret),
+    let matched = match &answer {
+        GateAnswer::Given(secret) => {
+            // Said even when it matches: a variable left in a console from an earlier run answers
+            // for the parent, and they should see why nothing was asked.
+            println!("Answering the password question from {CURRENT_PASSWORD_VAR}.");
+            check(secret)
+        }
         GateAnswer::Ask => prompt_for_current_secret(check),
         GateAnswer::Refuse => None,
     };
@@ -823,12 +847,7 @@ fn require_current_secret(
         Some(Matched::Password) => Ok(Matched::Password),
         None => {
             audit.record("maintenance_refused", fields);
-            let hint = if no_terminal {
-                format!("\n{NO_TERMINAL}")
-            } else {
-                String::new()
-            };
-            bail!("`{command}` needs your current dashboard password.\n{WAYS_BACK}{hint}")
+            bail!("{}", refusal(command, &answer))
         }
     }
 }
@@ -861,7 +880,13 @@ fn replace_recovery_code(dir: &Path) {
 /// With no readable settings holding a password there is nothing to check against, so nothing is
 /// asked — the same as a first `install`. That is a stated limit, not an oversight: whoever can
 /// delete the settings file can also reinstall, and the README says so.
-fn gate_for(command: &str, audit: &crate::audit::AuditLog) -> Result<Option<Matched>> {
+///
+/// `replace_spent_code` is false only when the command is about to delete the stored code anyway.
+fn gate_for(
+    command: &str,
+    audit: &crate::audit::AuditLog,
+    replace_spent_code: bool,
+) -> Result<Option<Matched>> {
     let password_hash = Config::load().ok().map(|cfg| cfg.password_hash);
     if !protection::gate_applies(password_hash.as_deref(), false) {
         println!("No settings with a password were found, so none is asked.");
@@ -876,7 +901,7 @@ fn gate_for(command: &str, audit: &crate::audit::AuditLog) -> Result<Option<Matc
         audit,
     )?;
     // A code typed at the console may have been seen. Replaced at once, so it opens nothing again.
-    if matched == Matched::RecoveryCode {
+    if matched == Matched::RecoveryCode && replace_spent_code {
         replace_recovery_code(&dir);
     }
     Ok(Some(matched))
@@ -1010,16 +1035,29 @@ fn deploy(port: u16, while_stopped: impl FnOnce()) -> Result<()> {
     // when a handle is opened, and under the lock an administrator may not stop or reconfigure the
     // service, so the open just below would fail — and `.ok()` would read that as "not installed",
     // turning an upgrade into a fresh install that fails because the name is taken. Lifting needs
-    // only *write DAC*, which administrators keep under the lock for exactly this. Nothing has been
-    // changed yet, so a failure here stops cleanly. The lock goes back on below, before the start.
-    crate::svclock::lift(SERVICE_NAME)
-        .context("lifting the service's lock before the upgrade; nothing was changed")?;
+    // only *write DAC*, which administrators keep under the lock for exactly this. The service has
+    // not been touched yet, so a failure here stops cleanly; the settings were saved before this,
+    // which is why the message does not say "nothing was changed". The lock goes back on below,
+    // before the start.
+    crate::svclock::lift(SERVICE_NAME).context(
+        "could not lift the service's lock before the upgrade. The service was not touched, but \
+         the settings, with the password just set, are already saved",
+    )?;
 
     // If the service already exists, this is an update: stop it (to release the locked exe),
     // overwrite the binary, and reuse the registration.
     let existing = manager.open_service(SERVICE_NAME, UPDATE_ACCESS).ok();
     if let Some(svc) = &existing {
-        stop_and_wait(svc)?;
+        // A stop that times out leaves the old service running, so it gets its lock back here.
+        // Otherwise its next start would find the lock off and record that as if someone had
+        // lifted it.
+        stop_and_wait(svc).inspect_err(|_| {
+            crate::svclock::report(
+                "lock the service",
+                crate::svclock::lock(SERVICE_NAME),
+                crate::svclock::LOCKS_AT_NEXT_START,
+            );
+        })?;
     }
 
     // The service is stopped, but its resident watchers are not: `run_watcher_supervisor` is a
@@ -1320,7 +1358,7 @@ fn describe_service_error(err: &windows_service::Error) -> String {
         )),
         1072 => Some((
             "ERROR_SERVICE_MARKED_FOR_DELETE",
-            "A previous copy is still being deleted, and will not finish while anything holds a handle to it. Close the Services window and Task Manager, wait a few seconds, and run install again. A reboot always clears it.",
+            crate::svclock::BEING_DELETED,
         )),
         1073 => Some((
             "ERROR_SERVICE_EXISTS",
@@ -2763,6 +2801,42 @@ mod tests {
         assert_eq!(gate_answer(None, false), GateAnswer::Refuse);
         assert_eq!(gate_answer(Some(String::new()), true), GateAnswer::Ask);
         assert_eq!(gate_answer(Some(String::new()), false), GateAnswer::Refuse);
+    }
+
+    /// A refusal says what to do next in terms of how the question was answered. Typed at the
+    /// prompt, the recovery code can go there instead. From the variable, it is the variable that is
+    /// wrong, so it is named and how to clear it is given, and no prompt is mentioned because none
+    /// appeared. With neither, the variable is what to set. Every refusal names the way back that
+    /// needs no secret, and none repeats what the variable held.
+    #[test]
+    fn a_refusal_says_what_to_do_next_for_the_way_it_was_answered() {
+        let typed = refusal("unlock", &GateAnswer::Ask);
+        let from_var = refusal("unlock", &GateAnswer::Given("stale-secret".into()));
+        let headless = refusal("unlock", &GateAnswer::Refuse);
+        for text in [&typed, &from_var, &headless] {
+            assert!(
+                text.starts_with("`unlock` needs your current dashboard password.\n"),
+                "{text}"
+            );
+            assert!(
+                text.contains("`nestwatch install --forgot-password`"),
+                "{text}"
+            );
+        }
+        assert!(typed.contains("recovery code at the prompt"), "{typed}");
+        assert!(!typed.contains(CURRENT_PASSWORD_VAR), "{typed}");
+        assert!(
+            from_var.contains("NESTWATCH_CURRENT_PASSWORD is set, but"),
+            "{from_var}"
+        );
+        assert!(
+            from_var.contains("Remove-Item Env:NESTWATCH_CURRENT_PASSWORD"),
+            "{from_var}"
+        );
+        assert!(!from_var.contains("prompt"), "{from_var}");
+        assert!(!from_var.contains("stale-secret"), "{from_var}");
+        assert!(headless.contains("No terminal to ask on"), "{headless}");
+        assert!(!headless.contains("prompt"), "{headless}");
     }
 
     /// The current secret is asked for three times and no more, with the same prompt each time.

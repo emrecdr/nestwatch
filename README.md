@@ -162,9 +162,10 @@ software — and the ordinary ways of closing Nestwatch are still refused:
 | `nestwatch install` over the existing setup | Asks for your password or recovery code first. `install --forgot-password` works without either, but signs every device out — so you notice. |
 
 - **The lock.** The service's own permission list lets nobody but Windows itself (SYSTEM) stop,
-  pause, reconfigure or delete it. Administrators keep two rights: to start it, and to change that
-  list — the guaranteed way back, which `nestwatch unlock` uses after asking for your password.
-  The service puts the lock back on itself every time it starts, so nothing has to remember to.
+  pause or reconfigure it, and nobody at all delete it. Administrators keep two rights: to start
+  it, and to change that list — the guaranteed way back, which `nestwatch unlock` uses after asking
+  for your password. The service puts the lock back on itself every time it starts, so nothing has
+  to remember to.
 - **What is seen.** A refused password at the PC, a used recovery code, a password reset, an
   unlock, and a lock the service found lifted each leave a row in **Recent access** on the
   dashboard, with *This PC* as the source.

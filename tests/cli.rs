@@ -786,6 +786,18 @@ mod off_windows {
             "the variable was set, just wrong, so the refusal must not say to set it: {}",
             ran.stderr
         );
+        assert!(
+            ran.stderr
+                .contains("NESTWATCH_CURRENT_PASSWORD is set, but"),
+            "the refusal names the variable as what was wrong: {}",
+            ran.stderr
+        );
+        assert!(
+            ran.out()
+                .contains("Answering the password question from NESTWATCH_CURRENT_PASSWORD."),
+            "{}",
+            ran.out()
+        );
         assert_eq!(std::fs::read(data.join("config.json")).unwrap(), before);
         assert!(audited(&data, "maintenance_refused", "install"));
     }
@@ -951,6 +963,22 @@ mod off_windows {
             &a.replace('-', ""),
             stored.trim()
         ));
+    }
+
+    /// `uninstall --purge` given the recovery code prints no new one: the purge deletes where it
+    /// would be kept, so the parent would write down a code that opens nothing. The purge says the
+    /// password and the code go with everything else.
+    #[test]
+    fn a_purge_with_the_recovery_code_prints_no_new_code() {
+        let scratch = ScratchDir::new("cli-code-purge");
+        let data = scratch.join("data");
+        let code = code_in(&install(&data, &["--port", &free_port()]).out());
+        let ran = gated(&data, &["uninstall", "--purge"], Some(&code));
+        assert_eq!(ran.code, Some(0), "{}", ran.stderr);
+        assert!(!data.exists());
+        let out = ran.out();
+        assert!(!out.contains("Recovery code: "), "{out}");
+        assert!(out.contains("the password and the recovery code"), "{out}");
     }
 
     /// `unlock` asks for the password before anything else, and records a refusal. Past the gate,

@@ -37,10 +37,11 @@ retracts it. `0.6.0`'s integration note is the first and so far only case.
   hours, and drawing it as zeroes would be wrong.
 - **The service is locked, so a child who is an administrator cannot simply stop it.** `install`
   sets HostHealthService's own permission list so that Stop, Disabled and `sc delete` are refused
-  even to an administrator; only Windows itself (SYSTEM) may still do them. Administrators keep the
-  right to start it and to change that list, which is the way back. The service puts the lock back
-  each time it starts, and records it in Recent access if it had been lifted. Ending the process in
-  Task Manager is still possible, and the service is back within about five seconds, as before.
+  even to an administrator; only Windows itself (SYSTEM) may still stop or reconfigure it, and
+  nobody may delete it while it is locked. Administrators keep the right to start it and to change
+  that list, which is the way back. The service puts the lock back each time it starts, and records
+  it in Recent access if it had been lifted. Ending the process in Task Manager is still possible,
+  and the service is back within about five seconds, as before.
 - **`install` over an existing setup, and `uninstall`, ask for your dashboard password first.**
   Three tries; a refusal names both ways back and is recorded in Recent access. For a run with no
   console, `NESTWATCH_CURRENT_PASSWORD` answers the question, and without it the run refuses at
