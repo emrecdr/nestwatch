@@ -546,6 +546,9 @@ pub(crate) struct Targets {
 /// every page its pattern meets, counted in `per_app_secs` under the pattern's key.
 pub(crate) struct PatternLimit {
     key: String,
+    /// The limit as the parent wrote it, trimmed: what the child's warning calls it. The first
+    /// spelling in the rules when two spellings make one pattern.
+    name: String,
     /// The one pattern, as a slice because that is what [`crate::words::match_groups`] takes.
     pattern: Vec<crate::words::Pattern>,
     limit_mins: u32,
@@ -610,6 +613,7 @@ impl Targets {
                         Some(l) => l.limit_mins = l.limit_mins.min(mins),
                         None => pattern_limits.push(PatternLimit {
                             key,
+                            name: raw.trim().to_string(),
                             pattern: vec![p],
                             limit_mins: mins,
                             matched: Default::default(),
@@ -1133,6 +1137,11 @@ pub struct Tick {
     /// routine that will start below what today has already used, so the lock it brings is not the
     /// first the child hears of it; empty when no minute is left before midnight.
     pub coming_budgets: Vec<(u32, u32)>,
+    /// Minutes until bedtime ends the PC's time, from [`crate::curfew::Curfew::mins_until_closed`]:
+    /// `Some(0)` while the curfew window is open, `Some(m)` when it opens within
+    /// [`crate::countdown::LOOKAHEAD_MINS`], `None` when it is further off or curfew is off. Read
+    /// only so an app's limit is not counted down when bedtime ends the PC sooner.
+    pub bedtime_in: Option<u32>,
 }
 
 /// An action the enforcer decided on for this tick.
@@ -1189,6 +1198,66 @@ impl StopReason {
         match self {
             Self::GroupPool { group, .. } => Some(group),
             _ => None,
+        }
+    }
+}
+
+/// The limit a [`RuleAction::LimitWarning`] counts down for: what the child is told is running
+/// out, and which of their open apps will close when it does.
+///
+/// Three variants rather than [`StopReason`] because the warning has to say something the closing
+/// notice does not: a `*` limit or a group closes several apps at once, and the child is told
+/// which. The history row still uses [`StopReason`]'s tags ([`WarnedLimit::tag`]), so a warning and
+/// the closing that follows it read as the same limit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WarnedLimit {
+    /// An app's own limit, naming the app as its process calls itself.
+    App { app: String, limit_mins: u32 },
+    /// A `*` limit, by its text as the parent wrote it, and the open apps it will close.
+    Pattern {
+        name: String,
+        limit_mins: u32,
+        closes: Vec<String>,
+    },
+    /// A group's pool, by the group's name, and the open apps it will close.
+    Group {
+        name: String,
+        limit_mins: u32,
+        closes: Vec<String>,
+    },
+}
+
+impl WarnedLimit {
+    /// What the child is told is running out.
+    pub fn name(&self) -> &str {
+        match self {
+            Self::App { app, .. } => app,
+            Self::Pattern { name, .. } | Self::Group { name, .. } => name,
+        }
+    }
+
+    /// The open apps that close when it runs out. An app's own limit closes that app.
+    pub fn closes(&self) -> Vec<String> {
+        match self {
+            Self::App { app, .. } => vec![app.clone()],
+            Self::Pattern { closes, .. } | Self::Group { closes, .. } => closes.clone(),
+        }
+    }
+
+    /// The limit, in minutes.
+    pub fn limit_mins(&self) -> u32 {
+        match self {
+            Self::App { limit_mins, .. }
+            | Self::Pattern { limit_mins, .. }
+            | Self::Group { limit_mins, .. } => *limit_mins,
+        }
+    }
+
+    /// The tag the closing notice's history row uses for the same limit ([`StopReason::tag`]).
+    pub fn tag(&self) -> &'static str {
+        match self {
+            Self::App { .. } | Self::Pattern { .. } => "app_limit",
+            Self::Group { .. } => "group_pool",
         }
     }
 }
@@ -1253,6 +1322,20 @@ pub enum RuleAction {
     /// Fires *before* the budget is spent, independent of `budget_action` — a Shutdown-mode day
     /// gets the same countdown as a Lock-mode one, since Windows' own dialog only appears at zero.
     TimeWarning(u32),
+    /// Advance heads-up for one limit: `mins` (one of [`crate::countdown::WARN_AT_MINS`]) are left
+    /// of `limit` before it closes the open apps it names — an app's own limit, a `*` limit, or a
+    /// group's pool.
+    ///
+    /// The PC's [`RuleAction::TimeWarning`] was the only countdown, so an app's own limit closed
+    /// the app with no warning at all: the owner's son reported it. One countdown per limit rather
+    /// than per open app, so a group with three apps open is one popup about the pool the parent
+    /// set, not three about the apps. Said only while somebody is at the PC and one of the limit's
+    /// apps is open, and not when the PC's own time (a budget that locks or shuts down, or
+    /// bedtime) ends at or before the limit does: the PC's countdown covers that ending already.
+    /// An app's own limit gives way the same way to a group or `*` limit that closes the app at
+    /// or before it does: that limit's warning names the app, and a second popup giving the same
+    /// app more minutes would contradict it.
+    LimitWarning { limit: WarnedLimit, mins: u32 },
 }
 
 /// The day's tally as it stood *before* a tick ran — the numbers a rollover row describes.
@@ -1307,6 +1390,35 @@ pub struct RulesEnforcer {
     /// Keyed on the **normalised** name while the notice carries the process's real one, so two
     /// casings of the same executable cannot each earn their own announcement.
     announced: BTreeMap<String, StopReason>,
+    /// Each configured limit's countdown. See [`RuleAction::LimitWarning`].
+    limit_countdowns: BTreeMap<LimitKey, Countdown>,
+}
+
+/// One limit as `decide` reads it for its countdown.
+struct LimitReading {
+    key: LimitKey,
+    limit_mins: u32,
+    /// What the limit's tally holds today.
+    used_secs: u64,
+    /// The warning to give, naming the open apps it closes; `None` when none of them is open.
+    warned: Option<WarnedLimit>,
+    /// For an app's own limit, the minutes left on the soonest group or `*` limit that closes the
+    /// open app too, rounded down as this limit's are. `None` for those limits themselves, and
+    /// when none does.
+    cover_ends_in: Option<u32>,
+}
+
+/// Which limit a countdown belongs to. App names, `*` limits and group names are separate
+/// namespaces, so a group named like an app keeps a countdown of its own.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum LimitKey {
+    /// An app's own limit, by its normalised name.
+    App(String),
+    /// A `*` limit, by its pattern's key.
+    Pattern(String),
+    /// A group, by its name and how many groups of the same name come before it: two groups may
+    /// share a name, and each counts down against its own limit.
+    Group(String, usize),
 }
 
 /// Minimum monotonic time between two honoured day rollovers. A real day is 24h; 12h leaves room
@@ -1354,6 +1466,7 @@ impl RulesEnforcer {
             episode_warned: false,
             countdown: Countdown::default(),
             announced: BTreeMap::new(),
+            limit_countdowns: BTreeMap::new(),
         }
     }
 
@@ -1567,6 +1680,16 @@ impl RulesEnforcer {
         let reaches = |m: &crate::words::GroupMatch, pid: u32, name: &str| {
             (m.programs.contains(&pid) || m.browsers.contains(name)) && childs(pid, name)
         };
+        // A member of a group: listed by name (machine-wide, as always), one of the child's programs
+        // matching a word, or one of the child's processes of a browser that showed a matching
+        // page this tick. Both word cases require the owner snapshot to call this ID by the same
+        // name as the process list does: they are two reads, an ID can be reused between them, and
+        // a forged visit names a browser.
+        let member = |g: &GroupTarget, pid: u32, name: &str| {
+            g.members.contains(name)
+                || ((g.matched.programs.contains(&pid) || g.matched.browsers.contains(name))
+                    && childs(pid, name))
+        };
         let spent_patterns: Vec<&PatternLimit> = targets
             .pattern_limits
             .iter()
@@ -1617,17 +1740,7 @@ impl RulesEnforcer {
                 );
                 continue;
             }
-            // A member of a spent group: listed by name (machine-wide, as always), one of the
-            // child's programs matching a word, or one of the child's processes of a browser that
-            // showed a matching page this tick. Both word cases require the owner snapshot to call
-            // this ID by the same name as the process list does: they are two reads, an ID can be
-            // reused between them, and a forged visit names a browser.
-            let member = |g: &GroupTarget| {
-                g.members.contains(&n)
-                    || ((g.matched.programs.contains(&p.pid) || g.matched.browsers.contains(&n))
-                        && childs(p.pid, &n))
-            };
-            if let Some(group) = spent.iter().find(|g| member(g)) {
+            if let Some(group) = spent.iter().find(|g| member(g, p.pid, &n)) {
                 actions.push(RuleAction::Kill(p.pid));
                 announce_once(
                     &mut self.announced,
@@ -1642,11 +1755,112 @@ impl RulesEnforcer {
             }
         }
 
+        // Warnings before a limit closes apps (`RuleAction::LimitWarning`). After the kills, so an
+        // app closed this tick, blocked or over another limit, is not named as about to close; and
+        // before the budget, so a tick reads: what closed, what is about to, then the PC.
+        let budget_mins = rules.effective_budget_mins(t.today, t.adjustments);
+        let killed: BTreeSet<u32> = actions
+            .iter()
+            .filter_map(|a| match a {
+                RuleAction::Kill(pid) => Some(*pid),
+                _ => None,
+            })
+            .collect();
+        // Each open process once, with its normalised name, so a limit's apps are found without
+        // normalising every process again for every limit.
+        let open: Vec<(u32, String, &str)> = procs
+            .iter()
+            .filter(|p| !killed.contains(&p.pid))
+            .map(|p| (p.pid, norm(&p.name), p.name.as_str()))
+            .collect();
+        // The open apps a limit closes, each once by its normalised name, spelled as the first of
+        // its processes, in name order.
+        let closes = |covers: &dyn Fn(u32, &str) -> bool| -> Vec<String> {
+            let mut names = BTreeMap::new();
+            for (pid, n, name) in &open {
+                if covers(*pid, n) {
+                    names.entry(n.as_str()).or_insert(*name);
+                }
+            }
+            names.into_values().map(str::to_string).collect()
+        };
+        let per_app = |key: &str| self.usage.per_app_secs.get(key).copied().unwrap_or(0);
+        let per_group = |name: &str| self.usage.per_group_secs.get(name).copied().unwrap_or(0);
+        let mins_left = |limit_mins: u32, used_secs: u64| {
+            ((u64::from(limit_mins) * 60).saturating_sub(used_secs) / 60) as u32
+        };
+        let mut readings = Vec::new();
+        for (key, &limit_mins) in &targets.app_limits {
+            let warned = closes(&|_, n| n == key)
+                .into_iter()
+                .next()
+                .map(|app| WarnedLimit::App { app, limit_mins });
+            // The group and `*` limits that close this app too, by its open processes, as their
+            // own warnings find the apps they name.
+            let pids: Vec<u32> = open
+                .iter()
+                .filter(|(_, n, _)| n == key)
+                .map(|&(pid, ..)| pid)
+                .collect();
+            let cover_ends_in = targets
+                .pattern_limits
+                .iter()
+                .filter(|l| pids.iter().any(|&pid| reaches(&l.matched, pid, key)))
+                .map(|l| mins_left(l.limit_mins, per_app(&l.key)))
+                .chain(
+                    targets
+                        .groups
+                        .iter()
+                        .filter(|g| pids.iter().any(|&pid| member(g, pid, key)))
+                        .map(|g| mins_left(g.limit_mins, per_group(&g.name))),
+                )
+                .min();
+            readings.push(LimitReading {
+                key: LimitKey::App(key.clone()),
+                limit_mins,
+                used_secs: per_app(key),
+                warned,
+                cover_ends_in,
+            });
+        }
+        for l in &targets.pattern_limits {
+            let apps = closes(&|pid, n| reaches(&l.matched, pid, n));
+            readings.push(LimitReading {
+                key: LimitKey::Pattern(l.key.clone()),
+                limit_mins: l.limit_mins,
+                used_secs: per_app(&l.key),
+                warned: (!apps.is_empty()).then(|| WarnedLimit::Pattern {
+                    name: l.name.clone(),
+                    limit_mins: l.limit_mins,
+                    closes: apps,
+                }),
+                cover_ends_in: None,
+            });
+        }
+        let mut same_name: BTreeMap<&str, usize> = BTreeMap::new();
+        for g in &targets.groups {
+            let nth = same_name.entry(g.name.as_str()).or_insert(0);
+            let apps = closes(&|pid, n| member(g, pid, n));
+            readings.push(LimitReading {
+                key: LimitKey::Group(g.name.clone(), *nth),
+                limit_mins: g.limit_mins,
+                used_secs: per_group(&g.name),
+                warned: (!apps.is_empty()).then(|| WarnedLimit::Group {
+                    name: g.name.clone(),
+                    limit_mins: g.limit_mins,
+                    closes: apps,
+                }),
+                cover_ends_in: None,
+            });
+            *nth += 1;
+        }
+        let pc_ends_in = self.pc_ends_in(rules, budget_mins, &t);
+        actions.extend(self.count_down_limits(readings, pc_ends_in, t.active));
+
         // Total daily budget with warn-then-act. Enforced only while the machine is actively in
         // use: when inactive we disarm below, so a user who steps away (or is locked out by the
         // budget itself) isn't shut down/re-locked in absentia, and gets a fresh warning grace
         // when they return.
-        let budget_mins = rules.effective_budget_mins(t.today, t.adjustments);
         if budget_mins > 0 && t.active {
             let budget_secs = budget_mins as u64 * 60;
             if self.usage.total_secs >= budget_secs {
@@ -1729,6 +1943,73 @@ impl RulesEnforcer {
         }
 
         actions
+    }
+
+    /// Feed each limit's countdown its time left, and warn of each threshold crossed: only while
+    /// somebody is at the PC, only for a limit with an app open, and only when neither the PC's
+    /// own time nor, for an app's own limit, a group or `*` limit closing the app too ends at or
+    /// before the limit does. See [`RuleAction::LimitWarning`].
+    ///
+    /// Every limit is read, warned or not, so its countdown stays in step: a threshold crossed
+    /// while its apps were closed is not announced later as if it had just been crossed. A spent
+    /// limit stands its countdown down, as the PC's does at zero: the closing notice takes over.
+    /// The countdowns of limits no longer configured go with them, so the map is bounded by the
+    /// rules, as `MAX_RULE_ENTRIES` bounds them.
+    ///
+    /// While nobody is at the PC the countdowns are left alone, as the PC's is: a popup would go
+    /// to a locked screen, and the threshold is still there to cross when somebody is back.
+    fn count_down_limits(
+        &mut self,
+        readings: Vec<LimitReading>,
+        pc_ends_in: Option<u32>,
+        active: bool,
+    ) -> Vec<RuleAction> {
+        let live: BTreeSet<LimitKey> = readings.iter().map(|r| r.key.clone()).collect();
+        self.limit_countdowns.retain(|key, _| live.contains(key));
+        if !active {
+            return Vec::new();
+        }
+        let mut actions = Vec::new();
+        for r in readings {
+            let countdown = self.limit_countdowns.entry(r.key).or_default();
+            let limit_secs = u64::from(r.limit_mins) * 60;
+            if r.used_secs >= limit_secs {
+                countdown.reset();
+                continue;
+            }
+            // Rounded down, as the PC's is, so "5 minutes left" never promises more than there is.
+            let left = ((limit_secs - r.used_secs) / 60) as u32;
+            // Whatever ends at or before this limit warns instead: the PC's time, or for an app's
+            // own limit a group or `*` limit that closes the app too.
+            let ends_first = pc_ends_in.into_iter().chain(r.cover_ends_in).min();
+            if let Some(mins) = countdown.observe(left)
+                && let Some(limit) = r.warned
+                && ends_first.is_none_or(|end| end > left)
+            {
+                actions.push(RuleAction::LimitWarning { limit, mins });
+            }
+        }
+        actions
+    }
+
+    /// Minutes until the PC's own time ends, when something will end it: a budget that locks or
+    /// shuts down, read as the PC's countdown reads it (with a routine about to start below what
+    /// is already used), or bedtime, 0 while its window is open. A budget that only warns ends
+    /// nothing. `None` when nothing will end it within sight.
+    fn pc_ends_in(&self, rules: &Rules, budget_mins: u32, t: &Tick) -> Option<u32> {
+        let budget = if rules.budget_action == EnforceAction::Warn {
+            None
+        } else {
+            let cut = self.mins_until_cut(&t.coming_budgets);
+            if budget_mins == 0 {
+                cut
+            } else {
+                let budget_secs = u64::from(budget_mins) * 60;
+                let left = (budget_secs.saturating_sub(self.usage.total_secs) / 60) as u32;
+                Some(cut.map_or(left, |cut| cut.min(left)))
+            }
+        };
+        budget.into_iter().chain(t.bedtime_in).min()
     }
 
     /// Minutes until a coming budget is already met, if one is in view: the first minute at which
@@ -2208,7 +2489,16 @@ pub async fn run_rules_enforcer(
         // Snapshot the config under the lock, then drop the guard before any await.
         // `port` and the curfew reading come out of the same guard the tick already takes, rather
         // than a second acquisition later — they feed `ask_hint`, which needs both.
-        let (rules, adjustments, lang, port, curfew_now, check_programs, coming_budgets) = {
+        let (
+            rules,
+            adjustments,
+            lang,
+            port,
+            curfew_now,
+            check_programs,
+            coming_budgets,
+            bedtime_in,
+        ) = {
             let guard = crate::state::recover_read(&config);
             // `rules_in_force`, not `rules`: a routine whose schedule covers this instant is the
             // policy in force, and this is the tick that enforces it. The trusted clock rather than
@@ -2229,6 +2519,9 @@ pub async fn run_rules_enforcer(
                 // From the same reading as `rules_in_force` above, so the minute the countdown says
                 // a routine starts is the minute this loop will find it in force.
                 budgets_ahead(&guard, at, today, adjustments),
+                // The same reading again, so bedtime and the limits it is compared with agree on
+                // the minute.
+                guard.curfew.mins_until_closed(at),
             )
         };
         let hint = ask_hint(port, lang, curfew_now);
@@ -2382,6 +2675,7 @@ pub async fn run_rules_enforcer(
                 child_processes,
                 check_programs,
                 coming_budgets,
+                bedtime_in,
             },
         );
         // Move what was refused since the last tick onto today's tally.
@@ -2549,6 +2843,24 @@ pub async fn run_rules_enforcer(
                                 "minutes_remaining": mins,
                                 "minutes_used": used_mins,
                                 "budget": budget,
+                            }),
+                        );
+                    }
+                }
+                RuleAction::LimitWarning { limit, mins } => {
+                    // Recorded only if the OS took the message, for `TimeWarning`'s reason. The
+                    // row names the limit as the child was told it, with `StopReason`'s tag, so a
+                    // warning and the closing that follows it read in the history as one limit.
+                    let msg = with_hint(limit_warning_message(&limit, mins, lang), hint.as_deref());
+                    if notify_child(&control, &msg, lang).await {
+                        usage_log.record(
+                            "app_countdown",
+                            serde_json::json!({
+                                "limit": limit.name(),
+                                "reason": limit.tag(),
+                                "minutes_remaining": mins,
+                                "limit_mins": limit.limit_mins(),
+                                "closes": limit.closes(),
                             }),
                         );
                     }
@@ -2823,6 +3135,55 @@ fn app_stopped_message(app: &str, reason: &StopReason, lang: Language) -> String
     }
 }
 
+/// The heads-up before a limit closes apps: `mins` (one of [`crate::countdown::WARN_AT_MINS`])
+/// are left of `limit`. Child-facing.
+///
+/// The three thresholds keep `budget_countdown_message`'s shape, for its reasons: 5 says to save,
+/// 1 is short and urgent, and the 1/5/rest split keeps the Dutch singular. A `*` limit or a group
+/// adds which open apps will close, because the name the parent gave it is not the name of the
+/// window the child is in.
+fn limit_warning_message(limit: &WarnedLimit, mins: u32, lang: Language) -> String {
+    let n = limit.name();
+    let body = match (lang, mins) {
+        (Language::En, 1) => format!("{n}: 1 minute left!"),
+        (Language::En, 5) => format!("{n}: 5 minutes left today — good time to save."),
+        (Language::En, m) => format!("{n}: {m} minutes left today."),
+        (Language::Nl, 1) => format!("{n}: nog 1 minuut!"),
+        (Language::Nl, 5) => format!("{n}: nog 5 minuten — sla je werk even op."),
+        (Language::Nl, m) => format!("{n}: nog {m} minuten vandaag."),
+        (Language::Tr, 1) => format!("{n}: 1 dakika kaldı!"),
+        (Language::Tr, 5) => format!("{n}: 5 dakika kaldı — işini kaydetmek için iyi bir zaman."),
+        (Language::Tr, m) => format!("{n}: bugün {m} dakika kaldı."),
+    };
+    let closes = match limit {
+        WarnedLimit::App { .. } => return body,
+        WarnedLimit::Pattern { closes, .. } | WarnedLimit::Group { closes, .. } => closes,
+    };
+    let list = spoken_list(closes, lang);
+    let then = match (lang, closes.len()) {
+        (Language::En, 1) => format!("Then {list} closes."),
+        (Language::En, _) => format!("Then {list} close."),
+        (Language::Nl, 1) => format!("Daarna gaat {list} dicht."),
+        (Language::Nl, _) => format!("Daarna gaan {list} dicht."),
+        (Language::Tr, _) => format!("Sonra {list} kapanacak."),
+    };
+    format!("{body} {then}")
+}
+
+/// `names` as said aloud: commas, and the language's "and" before the last.
+fn spoken_list(names: &[String], lang: Language) -> String {
+    let and = match lang {
+        Language::En => " and ",
+        Language::Nl => " en ",
+        Language::Tr => " ve ",
+    };
+    match names {
+        [] => String::new(),
+        [only] => only.clone(),
+        [rest @ .., last] => format!("{}{and}{last}", rest.join(", ")),
+    }
+}
+
 /// The reason Windows shows in its own shutdown dialog when the budget runs out. Child-facing.
 ///
 /// A function rather than the literal it replaced, which is the whole point: every other string
@@ -2977,6 +3338,7 @@ mod tests {
             child_processes: None,
             check_programs: BTreeSet::new(),
             coming_budgets: Vec::new(),
+            bedtime_in: None,
         }
     }
 
@@ -5690,6 +6052,545 @@ mod tests {
         );
     }
 
+    // ---- Warnings before a limit closes an app ----
+
+    /// The limit warnings among `actions`, in order.
+    fn limit_warnings(actions: &[RuleAction]) -> Vec<(WarnedLimit, u32)> {
+        actions
+            .iter()
+            .filter_map(|a| match a {
+                RuleAction::LimitWarning { limit, mins } => Some((limit.clone(), *mins)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// `limit_warnings` as (the name shown, minutes), which is what most tests here compare.
+    fn warned(actions: &[RuleAction]) -> Vec<(String, u32)> {
+        limit_warnings(actions)
+            .into_iter()
+            .map(|(l, m)| (l.name().to_string(), m))
+            .collect()
+    }
+
+    /// The warnings over `ticks` active ticks of `rules` with `procs` open, as `warned` gives them.
+    fn warned_over(
+        e: &mut RulesEnforcer,
+        rules: &Rules,
+        procs: &[RunningProcess],
+        ticks: usize,
+    ) -> Vec<(String, u32)> {
+        let now = Instant::now();
+        (0..ticks)
+            .flat_map(|_| warned(&e.decide(rules, procs, tk(now, 0))))
+            .collect()
+    }
+
+    /// An enforcer on a day under way in which `app` has used `secs` of its limit.
+    fn used_app(app: &str, secs: u64) -> RulesEnforcer {
+        RulesEnforcer::new(Usage {
+            day: Some(day()),
+            per_app_secs: [(app.to_string(), secs)].into(),
+            ..Default::default()
+        })
+    }
+
+    fn at(names: &[(&str, u32)]) -> Vec<(String, u32)> {
+        names.iter().map(|(n, m)| ((*n).to_string(), *m)).collect()
+    }
+
+    /// What the owner's son asked for: an app's own limit warns before it closes the app, at each
+    /// of the PC's thresholds, under the app's name as its process gives it. Then it still closes
+    /// exactly at the limit.
+    #[test]
+    fn an_app_limit_warns_at_15_5_and_1_minutes_on_the_way_down() {
+        let rules = limited("game.exe", 20);
+        let procs = [proc(10, "Game.exe")];
+        let mut e = RulesEnforcer::new(Usage::default());
+        let now = Instant::now();
+        let mut seen = Vec::new();
+        let mut last = Vec::new();
+        for _ in 0..40 {
+            last = e.decide(&rules, &procs, tk(now, 0));
+            seen.extend(limit_warnings(&last));
+        }
+        let app = WarnedLimit::App {
+            app: "Game.exe".into(),
+            limit_mins: 20,
+        };
+        assert_eq!(seen, [(app.clone(), 15), (app.clone(), 5), (app, 1)]);
+        assert_eq!(
+            kills(&last),
+            [10],
+            "and the 40th tick, at 20 minutes, closes it"
+        );
+    }
+
+    /// A parent lowering a limit while its app is closed crosses thresholds with nothing open to
+    /// warn about. The same change with the app open does warn: that contrast is what shows the
+    /// silence comes from the app being closed.
+    #[test]
+    fn a_limit_lowered_while_its_app_is_closed_says_nothing() {
+        let now = Instant::now();
+        let open = [proc(10, "Game.exe")];
+        for (procs, expected) in [(&[][..], at(&[])), (&open[..], at(&[("Game.exe", 15)]))] {
+            let mut e = used_app("game.exe", 10 * 60);
+            e.decide(&limited("game.exe", 30), procs, tk(now, 0));
+            let a = e.decide(&limited("game.exe", 20), procs, tk(now, 0));
+            assert_eq!(warned(&a), expected, "open: {}", !procs.is_empty());
+        }
+    }
+
+    /// A parent lowering a limit below what is already used: the app closes with its closing
+    /// notice and nothing else, not "1 minute left!" in the same breath. And the countdown stands
+    /// down, so time given back afterwards starts it afresh rather than announcing a threshold
+    /// from before the closing.
+    #[test]
+    fn a_spent_limit_says_nothing_beside_its_closing_notice() {
+        let open = [proc(10, "Game.exe")];
+        let now = Instant::now();
+        let mut e = used_app("game.exe", 10 * 60);
+        let primed = e.decide(&limited("game.exe", 13), &open, tk(now, 0));
+        assert!(
+            warned(&primed).is_empty(),
+            "two minutes left primes: {primed:?}"
+        );
+        let spent = e.decide(&limited("game.exe", 5), &open, tk(now, 0));
+        assert_eq!(
+            spent,
+            vec![
+                RuleAction::Kill(10),
+                stopped("Game.exe", StopReason::AppLimit { limit_mins: 5 })
+            ]
+        );
+        let back = e.decide(&limited("game.exe", 13), &open, tk(now, 0));
+        assert!(
+            warned(&back).is_empty(),
+            "a minute and a half back primes: {back:?}"
+        );
+    }
+
+    /// A group warns once for its pool, however many of its apps are open, and says which open
+    /// apps will close: each once, however many processes or casings it runs under, and not the
+    /// member that is not open.
+    #[test]
+    fn a_group_warns_once_for_its_pool_and_names_each_open_app_once() {
+        let rules = Rules {
+            app_groups: vec![AppGroup {
+                name: "Games".into(),
+                apps: vec![
+                    "Minecraft.exe".into(),
+                    "roblox.exe".into(),
+                    "tetris.exe".into(),
+                ],
+                words: vec![],
+                limit_mins: 20,
+            }],
+            ..Default::default()
+        };
+        let procs = [
+            proc(1, "Minecraft.exe"),
+            proc(2, "minecraft.exe"),
+            proc(3, "roblox.exe"),
+        ];
+        let mut e = RulesEnforcer::new(Usage::default());
+        let now = Instant::now();
+        let seen: Vec<_> = (0..40)
+            .flat_map(|_| limit_warnings(&e.decide(&rules, &procs, tk(now, 0))))
+            .collect();
+        let games = WarnedLimit::Group {
+            name: "Games".into(),
+            limit_mins: 20,
+            closes: vec!["Minecraft.exe".into(), "roblox.exe".into()],
+        };
+        assert_eq!(seen, [(games.clone(), 15), (games.clone(), 5), (games, 1)]);
+    }
+
+    /// A `*` limit is announced by the text the parent wrote, and names what will close: each
+    /// program it meets, and the browser showing a page it meets.
+    #[test]
+    fn a_star_limit_warns_by_its_own_name_and_names_what_closes() {
+        let procs = [
+            proc(1, "RobloxPlayerBeta.exe"),
+            proc(2, "YellowRoblox.exe"),
+            proc(3, "notepad.exe"),
+            proc(4, "msedge.exe"),
+        ];
+        let child = owned(&procs, &[1, 2, 3, 4]);
+        let rules = limited("*Roblox*", 20);
+        let mut e = RulesEnforcer::new(Usage::default());
+        let now = Instant::now();
+        let seen: Vec<_> = (0..40)
+            .flat_map(|_| {
+                limit_warnings(&e.decide(
+                    &rules,
+                    &procs,
+                    tk_web(now, &[(EDGE_ROBLOX, 10)], child.clone(), true),
+                ))
+            })
+            .collect();
+        let star = WarnedLimit::Pattern {
+            name: "*Roblox*".into(),
+            limit_mins: 20,
+            closes: vec![
+                "msedge.exe".into(),
+                "RobloxPlayerBeta.exe".into(),
+                "YellowRoblox.exe".into(),
+            ],
+        };
+        assert_eq!(seen, [(star.clone(), 15), (star.clone(), 5), (star, 1)]);
+    }
+
+    /// A blocked app is closed on sight, with no time involved, so it gets no warning, even when
+    /// it also has a limit that counts each tick it is seen.
+    #[test]
+    fn a_blocked_app_is_never_warned_for_its_limit() {
+        let rules = Rules {
+            app_limits: [("game.exe".into(), 20)].into(),
+            ..blocking(&["game.exe"])
+        };
+        let mut e = RulesEnforcer::new(Usage::default());
+        assert_eq!(
+            warned_over(&mut e, &rules, &[proc(10, "Game.exe")], 40),
+            at(&[])
+        );
+    }
+
+    /// When the PC's budget runs out before the app's limit, the PC's own countdown is the one
+    /// that matters, and a second popup for the same ending would be noise.
+    #[test]
+    fn no_app_warning_when_the_pcs_budget_ends_first() {
+        let rules = Rules {
+            app_limits: [("game.exe".into(), 40)].into(),
+            ..budget(30)
+        };
+        let mut e = RulesEnforcer::new(Usage::default());
+        let now = Instant::now();
+        let procs = [proc(10, "Game.exe")];
+        let mut pc = Vec::new();
+        let mut app = Vec::new();
+        for _ in 0..80 {
+            let a = e.decide(&rules, &procs, tk(now, 0));
+            app.extend(warned(&a));
+            pc.extend(warnings(a));
+        }
+        assert_eq!(pc, crate::countdown::WARN_AT_MINS, "the PC warned");
+        assert_eq!(app, at(&[]), "and the app did not");
+    }
+
+    /// Both sides of the bound. With the budget and the app's limit equal, the PC ends at the
+    /// same minute, so the PC warns and the app does not; one minute more on the PC lets every one
+    /// of the app's warnings through.
+    #[test]
+    fn on_a_tie_the_pc_warns_and_one_minute_more_lets_the_app_warn() {
+        let procs = [proc(10, "Game.exe")];
+        let all = at(&[("Game.exe", 15), ("Game.exe", 5), ("Game.exe", 1)]);
+        for (budget_mins, expected) in [(20, at(&[])), (21, all)] {
+            let rules = Rules {
+                app_limits: [("game.exe".into(), 20)].into(),
+                ..budget(budget_mins)
+            };
+            let mut e = RulesEnforcer::new(Usage::default());
+            assert_eq!(
+                warned_over(&mut e, &rules, &procs, 40),
+                expected,
+                "budget {budget_mins}"
+            );
+        }
+    }
+
+    /// A budget set to only warn does not end the PC's time, so a day spent past it still gets
+    /// every app warning. Lock and Shutdown do end it.
+    #[test]
+    fn a_warn_only_budget_does_not_count_as_the_pc_ending() {
+        let procs = [proc(10, "Game.exe")];
+        let all = at(&[("Game.exe", 15), ("Game.exe", 5), ("Game.exe", 1)]);
+        for (action, expected) in [
+            (EnforceAction::Warn, all),
+            (EnforceAction::Lock, at(&[])),
+            (EnforceAction::Shutdown, at(&[])),
+        ] {
+            let rules = Rules {
+                app_limits: [("game.exe".into(), 20)].into(),
+                budget_action: action,
+                ..budget(1)
+            };
+            let mut e = RulesEnforcer::new(Usage {
+                day: Some(day()),
+                total_secs: 60 * 60,
+                ..Default::default()
+            });
+            assert_eq!(
+                warned_over(&mut e, &rules, &procs, 40),
+                expected,
+                "{action:?}"
+            );
+        }
+    }
+
+    /// Bedtime ends the PC's time too: while the window is open (0), or when it opens at or before
+    /// the app's limit, the app's warning is left to bedtime's own. Both sides of the bound.
+    #[test]
+    fn no_app_warning_when_bedtime_comes_first() {
+        let rules = limited("game.exe", 20);
+        let open = [proc(10, "Game.exe")];
+        let now = Instant::now();
+        for (bedtime, expected) in [
+            (Some(0), at(&[])),
+            (Some(3), at(&[])),
+            (Some(5), at(&[])),
+            (Some(6), at(&[("Game.exe", 5)])),
+            (None, at(&[("Game.exe", 5)])),
+        ] {
+            // 13.5 minutes used: the first tick reads 6 left, the second crosses 5.
+            let mut e = used_app("game.exe", 810);
+            e.decide(&rules, &open, tk(now, 0));
+            let a = e.decide(
+                &rules,
+                &open,
+                Tick {
+                    bedtime_in: bedtime,
+                    ..tk(now, 0)
+                },
+            );
+            assert_eq!(warned(&a), expected, "bedtime in {bedtime:?}");
+        }
+    }
+
+    /// A threshold crossed while nobody is at the PC (a parent lowering the limit while the screen
+    /// is locked) is told when they are back, not to a locked screen.
+    #[test]
+    fn a_warning_waits_for_somebody_at_the_pc() {
+        let open = [proc(10, "Game.exe")];
+        let now = Instant::now();
+        let mut e = used_app("game.exe", 10 * 60);
+        e.decide(&limited("game.exe", 30), &open, tk(now, 0));
+        let away = e.decide(&limited("game.exe", 20), &open, tk_active(now, 0, false));
+        assert_eq!(warned(&away), at(&[]), "nobody to tell");
+        let back = e.decide(&limited("game.exe", 20), &open, tk(now, 0));
+        assert_eq!(warned(&back), at(&[("Game.exe", 15)]));
+    }
+
+    /// More time for an app re-arms its warnings, as a grant re-arms the PC's: the child is told
+    /// again on the way down to the new limit.
+    #[test]
+    fn more_time_for_an_app_re_arms_its_warnings() {
+        let procs = [proc(10, "Game.exe")];
+        let mut e = RulesEnforcer::new(Usage::default());
+        assert_eq!(
+            warned_over(&mut e, &limited("game.exe", 20), &procs, 30),
+            at(&[("Game.exe", 15), ("Game.exe", 5)])
+        );
+        assert_eq!(
+            warned_over(&mut e, &limited("game.exe", 50), &procs, 50),
+            at(&[("Game.exe", 15)])
+        );
+    }
+
+    /// App names and group names are separate: a group called like an app keeps its own
+    /// countdown, so the app's warnings come at the app's own minutes, each once.
+    #[test]
+    fn a_group_named_like_an_app_keeps_its_own_countdown() {
+        let rules = Rules {
+            app_limits: [("game.exe".into(), 20)].into(),
+            app_groups: vec![AppGroup {
+                name: "game.exe".into(),
+                apps: vec!["game.exe".into()],
+                words: vec![],
+                limit_mins: 40,
+            }],
+            ..Default::default()
+        };
+        let mut e = RulesEnforcer::new(Usage::default());
+        assert_eq!(
+            warned_over(&mut e, &rules, &[proc(10, "Game.exe")], 40),
+            at(&[("Game.exe", 15), ("Game.exe", 5), ("Game.exe", 1)])
+        );
+    }
+
+    /// Two groups may share a name, and then share a tally. Each still counts down against its
+    /// own limit, each threshold once, rather than one countdown read two ways every tick.
+    #[test]
+    fn groups_sharing_a_name_count_down_apart() {
+        let group = |limit_mins| AppGroup {
+            name: "Games".into(),
+            apps: vec!["game.exe".into()],
+            words: vec![],
+            limit_mins,
+        };
+        let rules = Rules {
+            app_groups: vec![group(20), group(40)],
+            ..Default::default()
+        };
+        let mut e = RulesEnforcer::new(Usage::default());
+        assert_eq!(
+            warned_over(&mut e, &rules, &[proc(10, "Game.exe")], 40),
+            at(&[("Games", 15), ("Games", 5), ("Games", 1)])
+        );
+    }
+
+    /// One countdown per configured limit, and no more: a limit taken away takes its countdown
+    /// with it, so the map cannot outgrow the rules.
+    #[test]
+    fn a_removed_limit_drops_its_countdown() {
+        let procs = [proc(10, "Game.exe"), proc(11, "Other.exe")];
+        let both = Rules {
+            app_limits: [("game.exe".into(), 20), ("other.exe".into(), 20)].into(),
+            ..Default::default()
+        };
+        let mut e = RulesEnforcer::new(Usage::default());
+        warned_over(&mut e, &both, &procs, 2);
+        assert_eq!(e.limit_countdowns.len(), 2);
+        warned_over(&mut e, &limited("game.exe", 20), &procs, 1);
+        assert_eq!(e.limit_countdowns.len(), 1);
+    }
+
+    /// The first reading after a restart primes, as the PC's countdown does: four minutes left
+    /// says nothing about 15 or 5, which were announced before the restart, and still warns at 1.
+    #[test]
+    fn a_restart_partway_down_does_not_replay_an_apps_warnings() {
+        let mut e = used_app("game.exe", 16 * 60);
+        assert_eq!(
+            warned_over(&mut e, &limited("game.exe", 20), &[proc(10, "Game.exe")], 8),
+            at(&[("Game.exe", 1)])
+        );
+    }
+
+    /// The countdown follows a limit while its app is closed too, so a threshold crossed then (a
+    /// parent lowering the limit) is not announced, out of date, when the app is opened again:
+    /// "15 minutes left" with nine left would promise more than there is.
+    #[test]
+    fn a_threshold_crossed_while_its_app_was_closed_is_not_announced_when_it_reopens() {
+        let open = [proc(10, "Game.exe")];
+        let now = Instant::now();
+        let mut e = used_app("game.exe", 10 * 60);
+        e.decide(&limited("game.exe", 30), &open, tk(now, 0));
+        let closed = e.decide(&limited("game.exe", 20), &[], tk(now, 0));
+        assert_eq!(warned(&closed), at(&[]), "nothing open to warn");
+        let reopened = e.decide(&limited("game.exe", 20), &open, tk(now, 0));
+        assert_eq!(
+            warned(&reopened),
+            at(&[]),
+            "15 was crossed while it was closed, and nine minutes left crosses nothing new"
+        );
+    }
+
+    /// A warning skipped because bedtime comes first is still counted as crossed: once bedtime is
+    /// out of the way (curfew switched off, say), the same threshold is not announced late.
+    #[test]
+    fn a_warning_skipped_for_bedtime_is_not_said_later() {
+        let rules = limited("game.exe", 20);
+        let open = [proc(10, "Game.exe")];
+        let now = Instant::now();
+        // 13.5 minutes used: 6 left, then 5 (skipped for bedtime), then 5 again.
+        let mut e = used_app("game.exe", 810);
+        e.decide(&rules, &open, tk(now, 0));
+        let skipped = e.decide(
+            &rules,
+            &open,
+            Tick {
+                bedtime_in: Some(3),
+                ..tk(now, 0)
+            },
+        );
+        assert_eq!(warned(&skipped), at(&[]), "bedtime comes first");
+        let later = e.decide(&rules, &open, tk(now, 0));
+        assert_eq!(warned(&later), at(&[]), "5 was crossed a tick ago");
+    }
+
+    /// A routine about to start below what is already used ends the PC's time as a budget does,
+    /// read the way the PC's countdown reads it, so the app's warning gives way to the PC's.
+    #[test]
+    fn no_app_warning_when_a_routine_about_to_start_ends_the_pc_first() {
+        let rules = limited("game.exe", 20);
+        let open = [proc(10, "Game.exe")];
+        let now = Instant::now();
+        // A routine with a one-minute budget, three minutes away: met the moment it starts.
+        for (coming, expected) in [(vec![(3, 1)], at(&[])), (vec![], at(&[("Game.exe", 5)]))] {
+            let mut e = used_app("game.exe", 810);
+            e.decide(&rules, &open, tk(now, 0));
+            let a = e.decide(&rules, &open, tk_ahead(now, coming.clone(), true));
+            assert_eq!(warned(&a), expected, "coming {coming:?}");
+        }
+    }
+
+    /// The rules of the next two tests: `game.exe` with a limit of its own, and one group.
+    fn app_and_group(app_mins: u32, member: &str, pool_mins: u32) -> Rules {
+        Rules {
+            app_limits: [("game.exe".into(), app_mins)].into(),
+            app_groups: vec![AppGroup {
+                name: "Games".into(),
+                apps: vec![member.into()],
+                words: vec![],
+                limit_mins: pool_mins,
+            }],
+            ..Default::default()
+        }
+    }
+
+    /// When a group that closes the app runs out first, the group's warning, which names the app,
+    /// is the true one: the app's own "15 minutes left" beside the group's "5 minutes left" would
+    /// contradict it. A group the app is not in leaves the app's warnings alone.
+    #[test]
+    fn no_app_warning_when_a_group_closing_it_ends_first() {
+        let procs = [proc(10, "Game.exe"), proc(11, "Other.exe")];
+        let all = at(&[("Game.exe", 15), ("Game.exe", 5), ("Game.exe", 1)]);
+        for (member, expected) in [("game.exe", at(&[])), ("other.exe", all)] {
+            let mut e = RulesEnforcer::new(Usage::default());
+            let seen = warned_over(&mut e, &app_and_group(40, member, 30), &procs, 80);
+            let pool = seen.iter().filter(|(n, _)| n == "Games").count();
+            let app: Vec<_> = seen.into_iter().filter(|(n, _)| n == "Game.exe").collect();
+            assert_eq!(pool, 3, "the group warns either way, member {member}");
+            assert_eq!(app, expected, "member {member}");
+        }
+    }
+
+    /// Both sides of the bound. With the group's pool and the app's limit equal, both close the
+    /// app at the same minute, so the group warns and the app does not; one minute more on the
+    /// pool lets every one of the app's warnings through.
+    #[test]
+    fn on_a_tie_the_group_warns_and_one_minute_more_lets_the_app_warn() {
+        let procs = [proc(10, "Game.exe")];
+        let all = at(&[("Game.exe", 15), ("Game.exe", 5), ("Game.exe", 1)]);
+        for (pool_mins, expected) in [(20, at(&[])), (21, all)] {
+            let mut e = RulesEnforcer::new(Usage::default());
+            let seen = warned_over(
+                &mut e,
+                &app_and_group(20, "game.exe", pool_mins),
+                &procs,
+                40,
+            );
+            let app: Vec<_> = seen.into_iter().filter(|(n, _)| n == "Game.exe").collect();
+            assert_eq!(app, expected, "pool {pool_mins}");
+        }
+    }
+
+    /// A `*` limit that closes the app gives way the same way, and one that meets only other
+    /// programs leaves the app's warnings alone.
+    #[test]
+    fn no_app_warning_when_a_star_limit_closing_it_ends_first() {
+        let procs = [proc(10, "Game.exe"), proc(11, "Other.exe")];
+        let child = owned(&procs, &[10, 11]);
+        let all = at(&[("Game.exe", 15), ("Game.exe", 5), ("Game.exe", 1)]);
+        for (star, expected) in [("*game*", at(&[])), ("*other*", all)] {
+            let rules = Rules {
+                app_limits: [("game.exe".into(), 40), (star.into(), 30)].into(),
+                ..Default::default()
+            };
+            let mut e = RulesEnforcer::new(Usage::default());
+            let now = Instant::now();
+            let seen: Vec<_> = (0..80)
+                .flat_map(|_| {
+                    warned(&e.decide(&rules, &procs, tk_web(now, &[], child.clone(), true)))
+                })
+                .collect();
+            let starred = seen.iter().filter(|(n, _)| n == star).count();
+            let app: Vec<_> = seen.into_iter().filter(|(n, _)| n == "Game.exe").collect();
+            assert_eq!(starred, 3, "the `*` limit warns either way, {star}");
+            assert_eq!(app, expected, "{star}");
+        }
+    }
+
     /// The advance warnings among `actions`, in order.
     fn warnings(actions: impl IntoIterator<Item = RuleAction>) -> Vec<u32> {
         actions
@@ -6071,6 +6972,156 @@ mod tests {
                 assert!(!msg.is_empty(), "{lang:?} must have a string for {m}");
             }
         }
+    }
+
+    /// An app's own limit is announced under the app's name, at every threshold, in every
+    /// language, with the minutes in it, and the singular kept singular.
+    #[test]
+    fn a_limit_warning_names_the_limit_in_every_language_at_every_threshold() {
+        let app = WarnedLimit::App {
+            app: "Roblox.exe".into(),
+            limit_mins: 60,
+        };
+        for lang in Language::ALL {
+            for m in crate::countdown::WARN_AT_MINS {
+                let text = limit_warning_message(&app, m, lang);
+                assert!(text.starts_with("Roblox.exe: "), "{text}");
+                assert!(text.contains(&m.to_string()), "{text}");
+                assert!(
+                    !text.contains("1 minutes") && !text.contains("1 minuten"),
+                    "{text}"
+                );
+            }
+        }
+        assert_eq!(
+            limit_warning_message(&app, 15, Language::En),
+            "Roblox.exe: 15 minutes left today."
+        );
+        assert_eq!(
+            limit_warning_message(&app, 5, Language::En),
+            "Roblox.exe: 5 minutes left today — good time to save."
+        );
+        assert_eq!(
+            limit_warning_message(&app, 1, Language::En),
+            "Roblox.exe: 1 minute left!"
+        );
+        assert_eq!(
+            limit_warning_message(&app, 15, Language::Nl),
+            "Roblox.exe: nog 15 minuten vandaag."
+        );
+        assert_eq!(
+            limit_warning_message(&app, 5, Language::Nl),
+            "Roblox.exe: nog 5 minuten — sla je werk even op."
+        );
+        assert_eq!(
+            limit_warning_message(&app, 1, Language::Nl),
+            "Roblox.exe: nog 1 minuut!"
+        );
+        assert_eq!(
+            limit_warning_message(&app, 15, Language::Tr),
+            "Roblox.exe: bugün 15 dakika kaldı."
+        );
+        assert_eq!(
+            limit_warning_message(&app, 5, Language::Tr),
+            "Roblox.exe: 5 dakika kaldı — işini kaydetmek için iyi bir zaman."
+        );
+        assert_eq!(
+            limit_warning_message(&app, 1, Language::Tr),
+            "Roblox.exe: 1 dakika kaldı!"
+        );
+    }
+
+    /// A group or `*` limit is named as the parent wrote it, then says which open apps will close
+    /// — with the language's own "and", and the verb agreeing with how many there are. An app's
+    /// own limit says nothing more: the app it names is the app that closes.
+    #[test]
+    fn a_shared_limit_says_which_open_apps_will_close() {
+        let games = |closes: &[&str]| WarnedLimit::Group {
+            name: "Games".into(),
+            limit_mins: 90,
+            closes: closes.iter().map(|s| s.to_string()).collect(),
+        };
+        assert_eq!(
+            limit_warning_message(&games(&["Roblox.exe"]), 15, Language::En),
+            "Games: 15 minutes left today. Then Roblox.exe closes."
+        );
+        assert_eq!(
+            limit_warning_message(&games(&["Minecraft.exe", "Roblox.exe"]), 5, Language::En),
+            "Games: 5 minutes left today — good time to save. Then Minecraft.exe and Roblox.exe \
+             close."
+        );
+        assert_eq!(
+            limit_warning_message(&games(&["A.exe", "B.exe", "C.exe"]), 1, Language::Nl),
+            "Games: nog 1 minuut! Daarna gaan A.exe, B.exe en C.exe dicht."
+        );
+        assert_eq!(
+            limit_warning_message(&games(&["A.exe"]), 15, Language::Nl),
+            "Games: nog 15 minuten vandaag. Daarna gaat A.exe dicht."
+        );
+        assert_eq!(
+            limit_warning_message(&games(&["A.exe", "B.exe"]), 15, Language::Tr),
+            "Games: bugün 15 dakika kaldı. Sonra A.exe ve B.exe kapanacak."
+        );
+        let star = WarnedLimit::Pattern {
+            name: "*Roblox*".into(),
+            limit_mins: 30,
+            closes: vec!["msedge.exe".into()],
+        };
+        assert_eq!(
+            limit_warning_message(&star, 1, Language::En),
+            "*Roblox*: 1 minute left! Then msedge.exe closes."
+        );
+        let app = WarnedLimit::App {
+            app: "Roblox.exe".into(),
+            limit_mins: 60,
+        };
+        for lang in Language::ALL {
+            for m in crate::countdown::WARN_AT_MINS {
+                let text = limit_warning_message(&app, m, lang);
+                assert_eq!(text.matches("Roblox.exe").count(), 1, "{text}");
+            }
+        }
+    }
+
+    /// The history row and the closing notice must describe a limit the same way, so the warning
+    /// reuses the closing notice's tags: a `*` limit is an app limit there too.
+    #[test]
+    fn a_warned_limit_reports_the_tags_the_closing_notice_uses() {
+        let app = WarnedLimit::App {
+            app: "Roblox.exe".into(),
+            limit_mins: 60,
+        };
+        let star = WarnedLimit::Pattern {
+            name: "*Roblox*".into(),
+            limit_mins: 30,
+            closes: vec!["msedge.exe".into(), "RobloxPlayerBeta.exe".into()],
+        };
+        let group = WarnedLimit::Group {
+            name: "Games".into(),
+            limit_mins: 90,
+            closes: vec!["Minecraft.exe".into()],
+        };
+        assert_eq!(app.tag(), StopReason::AppLimit { limit_mins: 60 }.tag());
+        assert_eq!(star.tag(), "app_limit");
+        assert_eq!(
+            group.tag(),
+            StopReason::GroupPool {
+                group: "Games".into(),
+                limit_mins: 90
+            }
+            .tag()
+        );
+        assert_eq!(
+            [app.name(), star.name(), group.name()],
+            ["Roblox.exe", "*Roblox*", "Games"]
+        );
+        assert_eq!(
+            [app.limit_mins(), star.limit_mins(), group.limit_mins()],
+            [60, 30, 90]
+        );
+        assert_eq!(app.closes(), ["Roblox.exe"]);
+        assert_eq!(star.closes(), ["msedge.exe", "RobloxPlayerBeta.exe"]);
+        assert_eq!(group.closes(), ["Minecraft.exe"]);
     }
 
     /// The child gets advance notice at every threshold, exactly once, *before* the budget runs
@@ -7009,6 +8060,7 @@ mod tests {
     fn tk_ahead(now: Instant, coming: Vec<(u32, u32)>, active: bool) -> Tick {
         Tick {
             coming_budgets: coming,
+            bedtime_in: None,
             ..tk_active(now, 0, active)
         }
     }

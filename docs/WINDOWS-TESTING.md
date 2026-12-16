@@ -12,7 +12,7 @@ Run through it once on his PC after installing.
 
 ## Short on time? Do these nine first
 
-The full list is 276 items, which is why it keeps not happening. These nine are the ones whose
+The full list is 278 items, which is why it keeps not happening. These nine are the ones whose
 answers change what you'd do next — about fifteen minutes, and worth more than the rest combined.
 Each links to its full entry below.
 
@@ -814,8 +814,8 @@ download page and the behaviour below has never executed on the platform it was 
 **The heading spans a range because nothing has left this section.** The rule below says to move
 verified items out at each release, and no item has ever been verified — no commit in this
 repository's history has ever recorded a ticked box in this file, in any section. So H has
-accumulated rather than turned over: 98 items across §H1–§H16, where it held 88 at §H15's writing,
-83 at §H14's, 76 at §H13's, 66 at `v0.12.1`, 61 at `v0.11.0`, 59 at `v0.10.0`, 53 before that
+accumulated rather than turned over: 100 items across §H1–§H17, where it held 98 at §H16's writing,
+88 at §H15's, 83 at §H14's, 76 at §H13's, 66 at `v0.12.1`, 61 at `v0.11.0`, 59 at `v0.10.0`, 53 before that
 release's work began, 45 at `v0.9.0`, 38 at `v0.8.0` and 32 at `v0.7.0`. The one thing that improved at `v0.8.0` is
 that its headline feature arrived *with* its checklist item (§H8) instead of being added to the list
 later or not at all, which is the failure 0.6.0 and 0.7.0 made until §H13 caught up with them.
@@ -1378,6 +1378,26 @@ it back whenever it starts. Tested off Windows as far as a machine without servi
 - [ ] **A reboot keeps the lock and adds nothing.** Restart the PC. **Expect** `doctor` to say
       *is locked* and no new row in Recent access. That proves a normal start finds the lock in
       place and records nothing.
+
+### H17. Warnings before an app's own limit (new in the next release)
+
+An app's own limit, a `*` limit and a group's limit now warn at 15, 5 and 1 minutes before they
+close an app, as the PC's budget does, and each warning shown is kept in the history as
+`app_countdown`. Tested through the enforcer loop off Windows (`tests/enforcer_app_countdown.rs`);
+no such popup has been shown on the PC.
+
+- [ ] **An app's limit warns three times, then closes the app.** On a day he has not used Notepad
+      yet, give it a 17-minute limit and keep it open while he uses the PC. **Expect** popups about
+      2, 12 and 16 minutes in, naming the app as Windows does: *Notepad.exe: 15 minutes left
+      today.*, then *… 5 minutes left today — good time to save.*, then *… 1 minute left!*; at 17
+      minutes it closes with the usual notice; and three `app_countdown` rows in **Usage
+      history**, none for a popup you did not see.
+      That proves the warnings reach his screen and the history.
+- [ ] **No app warning when the PC's time ends first.** With the daily budget set to lock, set
+      today's limit to 20 minutes more than he has used, and give Notepad, unused today, a
+      30-minute limit; keep it open. **Expect** the PC's three warnings (*… of screen time left*)
+      and no *Notepad.exe: … left today* popup: by the time Notepad would warn, the PC has less
+      time left or is locked. That proves the two countdowns do not pile up for one ending.
 
 ## Troubleshooting
 

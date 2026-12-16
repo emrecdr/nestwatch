@@ -59,6 +59,16 @@ retracts it. `0.6.0`'s integration note is the first and so far only case.
 - **Recent access names the PC's own events** — a wrong password or a recovery code at the PC, a
   password reset, an unlock, and a lock that was found lifted — in English, Dutch and Turkish, with
   *This PC* as their source instead of a blank.
+- **An app's own limit now warns before it closes the app.** Only the PC's daily budget and bedtime
+  warned at 15, 5 and 1 minutes; an app reaching its own limit, a `*` limit or a group's limit
+  simply closed, which is what he reported. Each of those limits now warns at 15, 5 and 1 minutes
+  while one of its apps is open: under the app's name, or, for a group or `*` limit, under the name
+  you gave it, followed by the open apps that will close. The app still closes exactly at its
+  limit. A blocked app gets no warning, and when the PC's own time (a budget that locks or shuts
+  down, or bedtime) runs out first, only the PC warns. Likewise, when a group or `*` limit will
+  close an app first, or at the same minute, only that limit warns, so the app's own "15 minutes
+  left" no longer appears beside a group's "5 minutes left … Then Game.exe closes". Each warning he
+  was shown is kept in the history as an `app_countdown` row. In English, Dutch and Turkish.
 
 ### Changed
 

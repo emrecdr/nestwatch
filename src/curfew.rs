@@ -177,6 +177,16 @@ impl Curfew {
         (1..=LOOKAHEAD_MINS).find(|&m| self.is_active_at(now + TimeDelta::minutes(m.into())))
     }
 
+    /// Minutes until bedtime ends the PC's time: 0 while the window is open, else
+    /// [`Curfew::mins_until_active`]. What an app-limit warning is measured against, where an open
+    /// window is the PC's time already gone rather than nothing to say.
+    pub fn mins_until_closed(&self, now: DateTime<FixedOffset>) -> Option<u32> {
+        if self.is_active_at(now) {
+            return Some(0);
+        }
+        self.mins_until_active(now)
+    }
+
     /// Take a running extension back — to no sooner than [`LOOKAHEAD_MINS`] from `now`.
     ///
     /// The floor is what keeps an undo from becoming an ambush. An extension already announced is a
@@ -1060,6 +1070,22 @@ mod tests {
         let c = nightly("22:00", "07:00");
         assert_eq!(c.mins_until_active(at(2026, 7, 9, 22, 0)), None);
         assert_eq!(c.mins_until_active(at(2026, 7, 10, 3, 0)), None);
+    }
+
+    /// What the app-limit warnings compare against: inside the window the PC's time has already
+    /// ended, so 0, where `mins_until_active` says nothing at all; before it, the same countdown.
+    #[test]
+    fn mins_until_closed_is_zero_inside_the_window_and_counts_down_before_it() {
+        let c = nightly("22:00", "07:00");
+        assert_eq!(c.mins_until_closed(at(2026, 7, 9, 22, 0)), Some(0));
+        assert_eq!(c.mins_until_closed(at(2026, 7, 10, 3, 0)), Some(0));
+        assert_eq!(c.mins_until_closed(at(2026, 7, 9, 21, 50)), Some(10));
+        assert_eq!(c.mins_until_closed(at(2026, 7, 9, 21, 0)), None);
+        let off = Curfew {
+            enabled: false,
+            ..nightly("22:00", "07:00")
+        };
+        assert_eq!(off.mins_until_closed(at(2026, 7, 9, 23, 0)), None);
     }
 
     #[test]
