@@ -32,10 +32,12 @@ and wrap up, with nothing harder to manage for the parent.
 - **Blocked apps get no warning.** They are closed on sight, with no time involved.
 - **No warning when the PC's time ends first.** The PC's own countdown already covers that moment,
   and two popups for one ending would be noise.
-- No dashboard change. Countdown rows go to the usage history, which the dashboard's **Usage
+- No new dashboard view. Countdown rows go to the usage history, which the dashboard's **Usage
   history** card lists, as it lists `budget_countdown` rows. The export's download carries neither:
   it holds the daily totals only. (Corrected during the build: this line first said the export
-  carried these rows and the dashboard showed neither.)
+  carried these rows and the dashboard showed neither.) Since 2026-12-16 that card's detail column
+  says what a countdown row counted down and how much was left ("Games: 5 min left"), where it
+  showed only the reason tag, or nothing for the PC's and bedtime's rows.
 
 ## Approaches considered
 
@@ -83,6 +85,16 @@ and wrap up, with nothing harder to manage for the parent.
   true), the same rule as `budget_countdown`. Fields: `limit` (the name shown), `reason`
   (`app_limit` or `group_pool`, the existing `StopReason` tags), `minutes_remaining`,
   `limit_mins`, `closes` (the app names).
+
+**Settled during the build**, where the design was silent (reported to the owner with the build):
+
+- **Nothing is said while nobody is at the PC** (the screen locked, or nobody signed in). The
+  countdowns are left alone, as the PC's is, so a threshold is still there to cross when somebody
+  is back, rather than a popup going to a locked screen.
+- **An app closed in the same check is never named as about to close.** Blocked, or over another
+  limit, it is gone before the warning is given.
+- **Two groups may share a name.** Each counts down against its own limit, so a group's countdown
+  is kept by its name and its place among the groups of that name.
 
 ## Constraints
 

@@ -16,6 +16,13 @@ history.
 
 **Spec:** `docs/superpowers/specs/2026-12-15-app-limit-warnings-design.md`
 
+**As built:** this is the plan as written before the build. The spec records what shipped,
+including what changed on the way: nothing is said while nobody is at the PC; an app closed in
+the same check is never named; same-named groups count down apart; an app's own limit also gives
+way to a group or `*` limit that closes the app at or before it; and the dashboard's Usage history
+card shows each countdown row's limit and minutes left. `Curfew::mins_until_closed` below is now
+`Curfew::mins_until_bedtime`.
+
 ## Global Constraints
 
 - Thresholds are `crate::countdown::WARN_AT_MINS` (15, 5, 1), read from there and never restated.
@@ -371,7 +378,9 @@ async fn a_warning_the_os_refused_is_not_recorded() {
   - **WINDOWS-TESTING.** New section
     `### H17. Warnings before an app's own limit (new in the next release)`, with two items:
     1. An app limit warns at 15, 5 and 1. Set Minecraft's limit to 17 minutes and keep it open.
-       Expect three popups, then the closing notice, and three `app_countdown` rows in the export.
+       Expect three popups, then the closing notice, and three `app_countdown` rows in **Usage
+       history**. (Corrected after the build: this said "in the export", but the export's download
+       holds the daily totals only; the checklist item says Usage history.)
     2. No warning when the PC ends first. Set a budget shorter than the app's limit. Expect only
        the PC's warnings.
 - [ ] **Step 2: Run the count test.** `cargo test --test doc_claims`. Expected: FAIL, naming each

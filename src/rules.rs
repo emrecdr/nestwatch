@@ -1137,10 +1137,12 @@ pub struct Tick {
     /// routine that will start below what today has already used, so the lock it brings is not the
     /// first the child hears of it; empty when no minute is left before midnight.
     pub coming_budgets: Vec<(u32, u32)>,
-    /// Minutes until bedtime ends the PC's time, from [`crate::curfew::Curfew::mins_until_closed`]:
-    /// `Some(0)` while the curfew window is open, `Some(m)` when it opens within
-    /// [`crate::countdown::LOOKAHEAD_MINS`], `None` when it is further off or curfew is off. Read
-    /// only so an app's limit is not counted down when bedtime ends the PC sooner.
+    /// Minutes until bedtime ends the PC's time, from
+    /// [`crate::curfew::Curfew::mins_until_bedtime`]: `Some(0)` while the curfew window is open,
+    /// `Some(m)` when it opens within [`crate::countdown::LOOKAHEAD_MINS`], `None` when it is
+    /// further off or curfew is off. Read only so a limit's warning gives way to bedtime: it is not
+    /// given when bedtime ends the PC's time at or before the limit does. The limit's countdown
+    /// still runs, so a warning skipped for bedtime is not given later.
     pub bedtime_in: Option<u32>,
 }
 
@@ -2521,7 +2523,7 @@ pub async fn run_rules_enforcer(
                 budgets_ahead(&guard, at, today, adjustments),
                 // The same reading again, so bedtime and the limits it is compared with agree on
                 // the minute.
-                guard.curfew.mins_until_closed(at),
+                guard.curfew.mins_until_bedtime(at),
             )
         };
         let hint = ask_hint(port, lang, curfew_now);
@@ -8060,7 +8062,6 @@ mod tests {
     fn tk_ahead(now: Instant, coming: Vec<(u32, u32)>, active: bool) -> Tick {
         Tick {
             coming_budgets: coming,
-            bedtime_in: None,
             ..tk_active(now, 0, active)
         }
     }

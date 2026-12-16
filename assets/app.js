@@ -452,6 +452,8 @@ const UI = {
     tCouldNotUndoBedtime: "Could not take the later bedtime back",
     tGrantedMinutes: "Granted +{} min",
     tAppExtraGranted: "{}: +{} min today",
+    tMinLeft: "{} min left",
+    tLimitMinLeft: "{}: {} min left",
     tTodaysExtraTakenBack: "{}: back to the usual limit",
     tCouldNotTakeBack: "Could not take back the extra time",
     tConfirmTakeBackCloses: "Taking back today's extra time closes {} now: {} min used today, against its usual {} min. Take it back?",
@@ -816,6 +818,8 @@ const UI = {
     tCouldNotUndoBedtime: "Kon de latere bedtijd niet terugdraaien",
     tGrantedMinutes: "+{} min toegekend",
     tAppExtraGranted: "{}: +{} min vandaag",
+    tMinLeft: "nog {} min",
+    tLimitMinLeft: "{}: nog {} min",
     tTodaysExtraTakenBack: "{}: terug naar de gewone limiet",
     tCouldNotTakeBack: "Kon de extra tijd niet terugnemen",
     tConfirmTakeBackCloses: "Extra tijd van vandaag terugnemen sluit {} nu: vandaag {} min gebruikt, tegen de gewone {} min. Toch terugnemen?",
@@ -1183,6 +1187,8 @@ const UI = {
     tCouldNotUndoBedtime: "Daha geç yatma geri alınamadı",
     tGrantedMinutes: "+{} dk verildi",
     tAppExtraGranted: "{}: bugün +{} dk",
+    tMinLeft: "{} dk kaldı",
+    tLimitMinLeft: "{}: {} dk kaldı",
     tTodaysExtraTakenBack: "{}: normal sınıra döndü",
     tCouldNotTakeBack: "Ek süre geri alınamadı",
     tConfirmTakeBackCloses: "Bugünkü ek süreyi geri almak {} uygulamasını şimdi kapatır: bugün {} dk kullanıldı, normal sınır {} dk. Yine de geri alınsın mı?",
@@ -4608,6 +4614,11 @@ function app() {
       // evening are otherwise two identical rows.
       if (e.event === "app_extra_granted") return `${this.limitName(e.kind, e.name)}: +${e.minutes} min`;
       if (e.event === "app_extra_undone") return this.limitName(e.kind, e.name);
+      // A countdown row says which limit warned and what it promised, by the name the popup used,
+      // rather than the reason tag (or nothing, for the PC's and bedtime's).
+      if (e.event === "app_countdown") return this.tf("tLimitMinLeft", e.limit, e.minutes_remaining);
+      if (e.event === "budget_countdown" || e.event === "curfew_countdown")
+        return this.tf("tMinLeft", e.minutes_remaining);
       if (e.reason) return e.reason;
       if (e.minutes != null) return `${e.minutes} min`;
       return "—";

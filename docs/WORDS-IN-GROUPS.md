@@ -165,6 +165,11 @@ The child sees the existing group notice, which already names the group first:
 the notice. It is announced once per program per limit per day, like every other close: again
 only when the limit that fired has changed, as when a raise given for today runs out.
 
+Before that, while one of the group's programs or matching pages is open, the group warns at 15, 5
+and 1 minutes left, by its name, followed by the open programs that will close: "Roblox: 5 minutes
+left today — good time to save. Then msedge.exe closes." (Added after this design, with the
+warnings before an app's own limit; see the CHANGELOG.)
+
 ---
 
 ## What is reported, and what is never kept

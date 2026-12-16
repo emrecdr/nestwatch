@@ -69,6 +69,10 @@ retracts it. `0.6.0`'s integration note is the first and so far only case.
   close an app first, or at the same minute, only that limit warns, so the app's own "15 minutes
   left" no longer appears beside a group's "5 minutes left … Then Game.exe closes". Each warning he
   was shown is kept in the history as an `app_countdown` row. In English, Dutch and Turkish.
+- **Usage history says what each countdown warned about.** A countdown row now reads as the limit
+  and the minutes it promised, *Games: 5 min left*, or *5 min left* for the PC's and bedtime's
+  rows, in the dashboard's language. Before, an app's or group's row showed only its tag
+  (`app_limit`, `group_pool`) and the PC's and bedtime's showed nothing.
 
 ### Changed
 

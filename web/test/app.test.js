@@ -4124,6 +4124,36 @@ test("the history names the limit a raise was given to, and the one set back", (
   );
 });
 
+// A countdown row used to read "app_limit", or "—" for the PC's and bedtime's: the history said a
+// warning went out but not which limit it was for, nor how much time it promised.
+test("a countdown row says what it counted down and how much was left", () => {
+  const app = loadApp();
+  const group = {
+    event: "app_countdown", limit: "Games", reason: "group_pool",
+    minutes_remaining: 5, limit_mins: 60, closes: ["Minecraft.exe"],
+  };
+  assert.equal(app.usageDetail(group), "Games: 5 min left");
+  assert.equal(
+    app.usageDetail({
+      event: "app_countdown", limit: "chrome.exe", reason: "app_limit",
+      minutes_remaining: 15, limit_mins: 60, closes: ["chrome.exe"],
+    }),
+    "chrome.exe: 15 min left",
+    "by the name the popup used, not the reason tag",
+  );
+  assert.equal(
+    app.usageDetail({ event: "budget_countdown", minutes_remaining: 1, minutes_used: 119, budget: 120 }),
+    "1 min left",
+  );
+  assert.equal(app.usageDetail({ event: "curfew_countdown", minutes_remaining: 15 }), "15 min left");
+  app.lang = "nl";
+  assert.equal(app.usageDetail(group), "Games: nog 5 min");
+  assert.equal(app.usageDetail({ event: "curfew_countdown", minutes_remaining: 15 }), "nog 15 min");
+  app.lang = "tr";
+  assert.equal(app.usageDetail(group), "Games: 5 dk kaldı");
+  assert.equal(app.usageDetail({ event: "budget_countdown", minutes_remaining: 1 }), "1 dk kaldı");
+});
+
 test("the raise buttons start enabled, and are held while a raise is on its way", async () => {
   assert.equal(loadApp().grantingAppExtra, false, "a fresh page can be pressed");
   let during;

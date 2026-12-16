@@ -451,7 +451,8 @@ this PC**, which is the half that matters and the half only you can do.
       `used + 2` for **"1 minute of screen time left!"**. Each fires **once**, not every 30s.
 - [ ] **A warning that didn't reach him isn't recorded as if it did.** After the above, check
       **Usage history** for `budget_countdown` rows — one per warning you actually saw on his
-      desktop, and none for any that failed to appear.
+      desktop, each saying the minutes it promised (*15 min left*), and none for any that failed
+      to appear.
 - [ ] **Granted time re-arms the warnings.** With a small daily limit spent, approve a **+20 min**
       grant → he gets the 15/5/1 warnings again on the way down the granted time, rather than
       silence until it locks a second time.
@@ -1391,7 +1392,8 @@ no such popup has been shown on the PC.
       2, 12 and 16 minutes in, naming the app as Windows does: *Notepad.exe: 15 minutes left
       today.*, then *… 5 minutes left today — good time to save.*, then *… 1 minute left!*; at 17
       minutes it closes with the usual notice; and three `app_countdown` rows in **Usage
-      history**, none for a popup you did not see.
+      history**, reading *Notepad.exe: 15 min left*, *… 5 min left* and *… 1 min left*, none for
+      a popup you did not see.
       That proves the warnings reach his screen and the history.
 - [ ] **No app warning when the PC's time ends first.** With the daily budget set to lock, set
       today's limit to 20 minutes more than he has used, and give Notepad, unused today, a
