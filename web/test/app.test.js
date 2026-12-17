@@ -4154,6 +4154,22 @@ test("a countdown row says what it counted down and how much was left", () => {
   assert.equal(app.usageDetail({ event: "budget_countdown", minutes_remaining: 1 }), "1 dk kaldı");
 });
 
+// An app's warning ends with a link to the child's page, and the request it leads to, approved, adds
+// to the whole PC's day: the app still closes at its own limit. The panel where the parent decides
+// says so, and points at the raise that does give one app more.
+test("the requests panel says an approval adds time to the whole PC, not to one app", READS_SOURCE, () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const html = readFileSync(join(root, "assets", "index.html"), "utf8");
+  const panel = html.slice(html.indexOf("More-time requests"), html.indexOf("<!-- Time codes -->"));
+  assert.match(panel, /x-text="t\('approveAddsPcTime'\)"/, "the sentence sits in the requests panel");
+  const app = loadApp();
+  for (const [lang, raise] of [["en", "More today"], ["nl", "Meer vandaag"], ["tr", "Bugün daha fazla"]]) {
+    app.lang = lang;
+    const said = app.t("approveAddsPcTime");
+    assert.ok(said.includes(raise), `${lang}: names the raise as its label reads: ${said}`);
+  }
+});
+
 test("the raise buttons start enabled, and are held while a raise is on its way", async () => {
   assert.equal(loadApp().grantingAppExtra, false, "a fresh page can be pressed");
   let during;

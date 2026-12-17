@@ -70,7 +70,11 @@ and wrap up, with nothing harder to manage for the parent.
     close."* A `*` limit that matched a page names the browser, because the browser is what closes.
   - The 15- and 1-minute texts follow `budget_countdown_message`'s pattern. 15 states the time;
     5 adds "good time to save"; 1 is short and ends with "!".
-  - The same ask-for-more hint is appended as on the PC countdown (`with_hint`).
+  - The same ask-for-more hint is appended as on the PC countdown (`with_hint`). Approving the
+    request it leads to adds time to the whole PC, not to the app, so after the build (2026-12-17,
+    the owner's choice) the dashboard's requests panel says so and points at the app's own
+    **More today** raise. The hint was kept: it is the child's only way to ask, and the reason he
+    writes tells the parent which app.
 - **More time today re-arms an app's warnings**, as a grant re-arms the PC's. This falls out of
   `Countdown`: remaining rises, then crosses again.
 - **A spent limit stands its countdown down** (`reset`), as the PC's does. The closing notice takes

@@ -73,6 +73,10 @@ retracts it. `0.6.0`'s integration note is the first and so far only case.
   and the minutes it promised, *Games: 5 min left*, or *5 min left* for the PC's and bedtime's
   rows, in the dashboard's language. Before, an app's or group's row showed only its tag
   (`app_limit`, `group_pool`) and the PC's and bedtime's showed nothing.
+- **The requests panel says what approving gives.** An app's warning ends with the link to his
+  page, but approving the request it leads to adds the minutes to the whole PC's day, not to that
+  app, which still closes at its own limit. A line under the requests now says so and points at
+  the app's **More today** raise, which does give one app more.
 
 ### Changed
 

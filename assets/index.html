@@ -1526,6 +1526,10 @@
                   </tbody>
                 </table>
               </div>
+              <!-- Approving adds to the whole PC's day, never to one app's limit, so a request sent
+                   from an app's warning and approved still leaves that app closing at its limit.
+                   Said here, where the parent decides, with the raise that does give one app more. -->
+              <p class="mt-2 text-sm opacity-70" x-show="timeRequests !== null" x-text="t('approveAddsPcTime')"></p>
             </div>
           </section>
 
