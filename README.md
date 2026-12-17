@@ -454,9 +454,15 @@ warns if the compiler and the pin disagree).
    verified on an actual machine**: see [`docs/WINDOWS-TESTING.md`](docs/WINDOWS-TESTING.md).
    Every serious bug this project has had lived in this tier.
 
-**Where the current release stands.** `v0.13.0` (2026-12-01) is the newest published release. It
-gives one app or one group extra time for today only, from its row on the Today card: your saved
-limit is not changed, and at midnight the usual one is back by itself. `v0.12.1` (2026-11-18)
+**Where the current release stands.** `v0.14.0` (2026-12-17) is the newest published release. It
+shows what he does on the PC by day, week and month on a new **Activity** card, which replaces the
+Screen time card. It locks the service, so a child who is a Windows administrator cannot simply
+stop or remove it, and asks for your dashboard password, or the one-time recovery code `install`
+prints, before an existing setup is changed or removed; `install --forgot-password` is the way back
+with neither. And an app's own limit, a `*` limit and a group now warn at 15, 5 and 1 minutes
+before they close an app. `v0.13.0` (2026-12-01) gave one app or one group extra time for today
+only, from its row on the Today card: your saved limit is not changed, and at midnight the usual
+one is back by itself. `v0.12.1` (2026-11-18)
 stopped an injected `<style>` element applying on the dashboard and published the
 certificate-renewal threshold the phone app warns at; the rest is `v0.12.0`'s, of the same day. A
 name in the blocklist or a per-app limit can now reach every match: `*roblox*` covers every program
@@ -473,6 +479,15 @@ showed wrong passwords on *Refused today*, and counted the PC as one device to t
 one that lets this PC ask an integration what your child has done — the second of the two exceptions
 named at the top of this file, under **Check from this PC** on the Integrations card, and nothing
 here changes it.
+
+**`v0.14.0` adds Windows-only code, the first since `v0.11.0`.** Measured with
+`git diff v0.13.0..v0.14.0` rather than asserted: a new module that compiles only on Windows,
+`svclock.rs` (264 lines), reads, sets and lifts the service's own permission list; `service.rs`
+puts that lock back each time the service starts; and Windows-only parts of `install`, `uninstall`,
+`unlock` and `doctor` call it. Which permissions the lock keeps, and the check that reads them
+back, live in `protection.rs`, which builds and is tested on every platform. The lock has never
+run on a Windows PC. §H16 of the checklist is the one to run first, because it changes what an
+administrator, you included, can do to the service, and it checks both ways back in.
 
 **`v0.12.0` adds no Windows-only code, nor do `v0.12.1` and `v0.13.0`, and `v0.12.0` leans harder on
 what `v0.11.0` added.** Measured with `git diff v0.11.1..v0.12.0` rather than asserted: of the 3,384

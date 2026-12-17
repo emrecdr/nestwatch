@@ -804,11 +804,13 @@ check §0 first. Background: [REMOTE-UPDATE.md](REMOTE-UPDATE.md).
 
 ## H. New in 0.5.0 through 0.12.0, and since — none of it has run on Windows
 
-**Twelve releases have now shipped with every item in this section still unchecked** — `v0.5.0` and
+**Thirteen releases have now shipped with every item in this section still unchecked** — `v0.5.0` and
 `v0.5.1` on 2026-08-31, `v0.6.0`, `v0.7.0`, `v0.8.0`, `v0.9.0` on 2026-09-11, `v0.10.0` on
 2026-10-04, `v0.11.0` on 2026-10-22, `v0.11.1` on 2026-10-23, which changed a dependency and no code
 of its own, so added nothing here, `v0.12.0` and `v0.12.1` on 2026-11-18, the second adding nothing
-here either, and `v0.13.0` on 2026-12-01, which added §H14. That is a deliberate decision rather
+here either, `v0.13.0` on 2026-12-01, which added §H14, and `v0.14.0` on 2026-12-17, which added
+§H15–§H17 and is the first since `v0.11.0` to add Windows-only code, the service lock that §H16
+covers. That is a deliberate decision rather
 than an oversight, and it is recorded in each release commit as well as here: the binary is on the
 download page and the behaviour below has never executed on the platform it was written for.
 
@@ -1289,7 +1291,7 @@ PC.
       the PC to act at the daily limit although the app has time left. That proves the two limits
       stay separate and you are told so.
 
-### H15. What he does on the PC, by day, week and month (new in the next release)
+### H15. What he does on the PC, by day, week and month (new in 0.14.0)
 
 The Activity card replaces the Screen time card: **Day**, **Week** and **Month** tabs, every app he
 used listed by on-screen time whether it has a limit or not, and a bar per hour for a day. The PC
@@ -1317,7 +1319,7 @@ tested over HTTP (`tests/screentime_period.rs`); none of it has run on the PC.
       in front and, when chosen, the time that counted toward its limit. That proves moving the
       lists off the Today card left its limit rows working.
 
-### H16. The service lock, the password gate and the two ways back (new in the next release)
+### H16. The service lock, the password gate and the two ways back (new in 0.14.0)
 
 `install` now locks HostHealthService, so Stop, Disabled and `sc delete` are refused even to an
 administrator, and it asks for the dashboard password — or the one-time recovery code it prints —
@@ -1380,7 +1382,7 @@ it back whenever it starts. Tested off Windows as far as a machine without servi
       *is locked* and no new row in Recent access. That proves a normal start finds the lock in
       place and records nothing.
 
-### H17. Warnings before an app's own limit (new in the next release)
+### H17. Warnings before an app's own limit (new in 0.14.0)
 
 An app's own limit, a `*` limit and a group's limit now warn at 15, 5 and 1 minutes before they
 close an app, as the PC's budget does, and each warning shown is kept in the history as

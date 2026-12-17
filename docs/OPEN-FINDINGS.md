@@ -74,7 +74,7 @@ before the date on this line: this one bounds only how long ago every entry was 
 
 ## Release state
 
-**`v0.13.0`, published 2026-12-01.** Everything below is open against a release that is on the
+**`v0.14.0`, published 2026-12-17.** Everything below is open against a release that is on the
 download page, not against unreleased work — which is what makes the list worth keeping honest
 rather than tidy.
 
@@ -86,7 +86,7 @@ binary attestation.
 What it was **not** verified by: running on the machine it is for. Section H of
 [WINDOWS-TESTING.md](WINDOWS-TESTING.md) carries 100 items across §H1–§H17, 0.11.0's words on
 app groups brought seven more in §D2b, and none of them has executed on Windows (re-measured
-2026-12-15). Which features they cover and what each release added is told once, in that section's
+2026-12-17). Which features they cover and what each release added is told once, in that section's
 preamble, rather than repeated here. Worth stating exactly: **no commit in this repository's history
 has ever recorded a ticked item in that file**, in any section, so all 278 boxes it carries are
 still open. The three gates that were green
@@ -94,6 +94,17 @@ when it shipped are the same three that were green when `install` failed on real
 when `remove_file` turned out not to be exclusive. That is not an argument for distrusting them; it
 is the reason the section below exists and the reason the checklist is the only method here with a
 track record.
+
+**0.14.0 adds Windows-only code, the first since 0.11.0.** Measured with `git diff v0.13.0..HEAD`:
+a new module that compiles only on Windows, `svclock.rs` (264 lines), reads, sets and lifts the
+service's own permission list; `service.rs` puts that lock back each time the service starts and
+records `lock_restored` when it had been lifted; and `#[cfg(windows)]` items in `install.rs` and
+`doctor.rs` call it from `install`, `uninstall`, `unlock` and `doctor`. Which permissions the lock
+keeps, and the check that reads them back, are in `protection.rs`, which compiles and is tested on
+every platform. The rest of 0.14.0 (Activity, screen time per hour, and the warnings before an
+app's own limit) is shared code; §H15 and §H17 cover what of it reaches the PC. §H16 covers the
+lock and is the section to run first: it is the one a mistake in could keep the parent from
+changing the setup, and it checks both ways back.
 
 **0.13.0 adds no Windows-only code.** Measured with `git diff v0.12.1..HEAD`: of the lines added
 under `src/`, none is in a module that compiles only on Windows or in a `#[cfg(windows)]` item of a
