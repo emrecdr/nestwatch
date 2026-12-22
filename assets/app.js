@@ -3041,7 +3041,7 @@ function app() {
     //
     // Runs whenever a frame is on screen, **not** only while Live is on. Bound to the toggle it
     // lied: the fifteen-minute auto-stop calls `stopAutoRefresh`, which stopped this clock without
-    // setting `shotStale`, so the age froze at "updated 4s ago" — in `opacity-60`, over a picture
+    // setting `shotStale`, so the age froze at "updated 4s ago" — in `opacity-70`, over a picture
     // by then hours old. That is not silence, it is a confident wrong answer, and it is the exact
     // failure the line was added to prevent. Following `shotAt` makes every stop path truthful.
     //
@@ -3071,7 +3071,7 @@ function app() {
 
     // Tone for the age line, so a stalled view is not merely readable but visible.
     shotAgeClass() {
-      return this.shotStale ? "text-error" : "opacity-60";
+      return this.shotStale ? "text-error" : "opacity-70";
     },
 
     askKill(p) { this.killTarget = p; },

@@ -87,7 +87,7 @@ one on the real machine with **[`docs/WINDOWS-TESTING.md`](docs/WINDOWS-TESTING.
 
 | | |
 |---|---|
-| **Daily budget** | Minutes per day, optionally different per weekday. Counts only *active* use — not idle, locked or logged-out time. Survives reboots, resets at midnight. When spent: lock, shut down, or warn only. |
+| **Daily budget** | Minutes per day, optionally different per weekday. Counts while somebody is signed in and the screen is unlocked, touched or not; locked and signed-out time does not count. Survives reboots, resets at midnight. When spent: lock, shut down, or warn only. |
 | **Curfew** | One or more time windows per weekday, **separate from the budget — granting extra screen time does not move bedtime.** Counts down on the child's screen, then shuts down — and re-issues if the shutdown is cancelled. When you want a later night, **Later bedtime tonight** (+15/+30/+60 on the Curfew card) pushes tonight's window back and then hands it straight back; it survives a reboot and needs no undoing. Because the two limits are independent, **each one tells you when the other will override it**: push bedtime back with the day's screen time already spent and it says the PC will still lock anyway; grant screen time during a window and it says bedtime will still shut it down. Neither reports a silent success it cannot deliver. |
 | **Warnings** | 15, 5 and 1 minutes before both the budget and bedtime, so the limit is never a surprise. A budget shorter than a threshold never announces it; a mid-day restart doesn't replay warnings; granting extra time re-arms them. Lowering today's limit below what has already been used would skip them all, so the dashboard says so before saving and lets you cancel; a scheduled routine that will start below what has been used is counted down to from fifteen minutes before it starts, and starts on time. An app's own limit, a `*` limit and a group's limit warn the same way while one of their apps is open; a group or `*` limit also names the apps that will close. When the PC's own time (a budget that locks or shuts down, or bedtime) runs out first, only the PC warns; when a group or `*` limit will close an app first, or at the same minute, only that limit warns, not the app's own. |
 | **Activity** | What he does on the PC, by **day, week or month**, the way a phone's screen-time view shows it. **Every app he used is listed**, limited or not, heaviest first, with how long it was the window in front; choose one to see it alone, day by day, and — for an app with a limit — how long it counted toward that limit. A week or a month is a bar per day, its height the time the daily limit counted and its colours the period's four heaviest apps, with the day's limit as a dashed line and a marker over any day that went past it; a day is a bar per hour (a day recorded before this view existed has no hours, and says so). Step back through any day, week or month the install still holds, with the change in the daily average against the one before. **Known game portals are badged by name** (now.gg, Poki, CrazyGames and the like) wherever page titles are listed; no badge means nothing was recognised, not that nothing was played. Days the service wasn't running show as **not measured**, never as zero, so a stopped enforcer can't look like a quiet week. **New apps are called out** — anything first used in the day, week or month on screen, with the number of days of history behind the claim. |
@@ -143,7 +143,7 @@ Browser (LAN) ──HTTPS──> SYSTEM service (Session 0) ── axum ── a
 | Assets | rust-embed 8 (embeds `assets/`) |
 | Auth | argon2 0.6 (Argon2id) |
 | OS ops | xcap 0.9 (screen, Windows-only dep), sysinfo 0.39 (processes), `shutdown /s` (power), `rundll32 …LockWorkStation` (lock) |
-| Session | `WTSQuerySessionInformation` (is the child logged in / locked / idle — screen-time counts active use only), `WTSSendMessage` (on-desktop "time's almost up" warning) |
+| Session | `WTSQuerySessionInformation` (is the child signed in, and is the screen locked — screen time counts while it is unlocked), `WTSSendMessage` (on-desktop "time's almost up" warning) |
 | Service / FFI | windows-service 0.8, windows 0.62 (WTS + CreateProcessAsUser) |
 | Time | chrono 0.4 (local-time curfew windows + daily screen-time reset) |
 | Cert | rcgen 0.14 |
@@ -507,7 +507,7 @@ starts from. It has never run on a Windows PC; §D2b, §H12 and §H14 of the che
 start.
 
 **Tiers 1 and 2 are green and tier 3 is almost all unrun**, as it has been for every release from
-`v0.5.0` on: section H of the checklist carries 100 items across §H1–§H17, words on app groups
+`v0.5.0` on: section H of the checklist carries 101 items across §H1–§H18, words on app groups
 brought seven more in §D2b, the owner check among them, and only §H16, the service lock, has been
 reported run on a Windows machine. No box anywhere in that file has ever been ticked in a commit.
 That is stated here rather than only in the changelog, because tier 3 is the tier the sentence above
@@ -550,7 +550,8 @@ weighed and declined — so neither has to be rediscovered.
   domains would mean changing your children's browser DNS settings, and
   **[docs/FOREGROUND-TRACKING.md](docs/FOREGROUND-TRACKING.md)** records why that was declined.
   The one thing it can do beyond reporting is serve **words on an app group**: a page in front whose
-  title contains the word counts against the group's time, and once that is spent the browser
+  title contains the word counts against the group's time, touched or not, so a video left to play
+  counts to its end, and once that time is spent the browser
   showing it is closed — the whole browser, every tab. A site whose title lacks the word, or a
   browser other than Edge, Chrome, Firefox and Brave, is not caught; your browser's own site
   blocklist is the tool for named sites. Matching the address bar too is designed and waits on a

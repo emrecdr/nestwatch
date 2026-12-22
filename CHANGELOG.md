@@ -7,6 +7,33 @@ A released entry is normally left alone; `git` holds what it said. The one excep
 replaces, because a reader meeting it under a released heading has no way to know a later entry
 retracts it. `0.6.0`'s integration note is the first and so far only case.
 
+## [Unreleased]
+
+### Changed
+
+- **What you came for is at the top of the dashboard.** A waiting more-time request comes straight
+  after the summary, and *Today's screen time*, with its +15 / +30 / +60, after that. On a phone
+  they were about six and two screens down. The screenshot box stays small there until there is a picture,
+  and the note on how app names match is given once instead of twice.
+- **Small buttons are taller on a touch screen**, so +15 is harder to miss for +60, and **Kill** and
+  ✕ are easier to hit on purpose.
+
+### Fixed
+
+- **A video nobody touches now counts toward its page limit.** Page time stopped three minutes after
+  the last key press or mouse movement, so a video left to play ran past any limit on a word like
+  `youtube` or a name like `*youtube*`, and was never closed. A page in front now counts for as long
+  as the PC is unlocked, as a program already did while it ran. A page left open in front of an empty
+  chair therefore counts too. The Activity card is unchanged: it still shows only the time somebody
+  was at the keyboard or mouse.
+- **Faint and coloured text is readable in both themes.** In the light theme "Enforcement running"
+  and the minutes left had contrast of 1.96:1 and 1.76:1, against the 4.5:1 that WCAG AA asks, and
+  small grey text fell short in both. The test for this compared solid colour pairs only; it now also
+  measures coloured and faded text.
+- **The README and the website said idle time does not count toward the daily limit. It does**, and
+  always has: the limit counts while somebody is signed in and the screen is unlocked. Only locked
+  and signed-out time is left out.
+
 ## [0.14.1] — 2026-12-22
 
 ### Changed

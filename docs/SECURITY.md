@@ -478,8 +478,8 @@ open the door on its own.
   tick whenever the tally changed, which **bounds what a hostile reboot can win at under half a
   minute** — less than the reboot itself costs, so cutting the power is not a way to buy screen
   time. That bound is the reason the interval is short; a longer one would turn "reboot, gain the
-  interval, repeat" into a real bypass. (Ticks where the tally didn't change — an idle or locked
-  session accrues nothing — write nothing, which is a cost saving only and doesn't move the bound.) The security audit log records
+  interval, repeat" into a real bypass. (Ticks where the tally didn't change — a locked or
+  signed-out session accrues nothing — write nothing, which is a cost saving only and doesn't move the bound.) The security audit log records
   `time_code_issued` (minutes only — never the code) and `time_code_redeemed` (with source IP).
   All of these inherit the data dir's SYSTEM+Administrators-only ACL, and none contains secrets
   (no password, cookie, or hash).

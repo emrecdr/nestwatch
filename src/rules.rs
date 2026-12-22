@@ -5370,6 +5370,34 @@ mod tests {
         assert_eq!(e.usage.per_group_web_secs.get("Roblox"), Some(&12));
     }
 
+    /// Watching is not touching: a video nobody interrupts must spend its page limit and be closed
+    /// at it, from the watcher's timers through to the close.
+    #[test]
+    fn a_video_nobody_touches_is_closed_at_its_limit() {
+        let rules = with_group(worded(&[], &["youtube"], 30));
+        let procs = [proc(7, "chrome.exe")];
+        let visit = crate::words::visit_key("chrome.exe", "Long video - YouTube", "");
+        let mut trackers = crate::foreground::Trackers::new();
+        let mut e = RulesEnforcer::new(Usage::default());
+        let base = Instant::now();
+
+        let closed_at = (5..=40 * 60).step_by(5).find(|&s: &u64| {
+            // The last input was at the start, so the time without input is the time so far.
+            trackers.observe(s * 1000, s * 1000, None, None, Some(&visit));
+            if s % 30 != 0 {
+                return false;
+            }
+            let web = trackers.drain(s * 1000).web;
+            let web: Vec<(&str, u64)> = web.iter().map(|(k, v)| (k.as_str(), *v)).collect();
+            let at = base + Duration::from_secs(s);
+            e.decide(&rules, &procs, tk_web(at, &web, owned(&procs, &[7]), true))
+                .contains(&RuleAction::Kill(7))
+        });
+
+        // One check later than the limit: the first reading only starts the timer.
+        assert_eq!(closed_at, Some(30 * 60 + 30));
+    }
+
     #[test]
     fn a_page_that_does_not_match_charges_nothing() {
         let rules = with_group(worded(&[], &["roblox"], 60));

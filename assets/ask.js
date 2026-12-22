@@ -271,7 +271,7 @@ function renderWeek(days) {
 
     const label = document.createElement("span");
     // Stryker disable next-line StringLiteral: Tailwind classes, which only a browser can judge
-    label.className = "text-[10px] opacity-60";
+    label.className = "text-[10px] opacity-70";
     label.textContent = weekdayName(d.date);
 
     col.append(track, label);
@@ -347,7 +347,7 @@ async function loadStatus() {
 
     const detail = document.createElement("p");
     // Stryker disable next-line StringLiteral: Tailwind classes, which only a browser can judge
-    detail.className = "mt-1 text-xs opacity-60";
+    detail.className = "mt-1 text-xs opacity-70";
     detail.textContent = strings.usedOf(s.used_mins, s.budget_mins);
 
     todayEl.append(left, unit, bar, detail);

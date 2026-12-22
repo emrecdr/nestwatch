@@ -120,6 +120,11 @@ so the grace period is credited exactly once and nothing after it is credited at
 and correctly earned. The result is exact idle accounting with no threshold error, from an API call
 the loop was making anyway.
 
+**This holds for the report only.** The visits a page limit is charged from do not stop for an absent
+user, because "no input" is not "nothing happening": a video plays on without either. Until this was
+split, 40 minutes of untouched video charged a 30-minute page limit under three minutes and closed
+nothing. `foreground::Trackers` decides which timer stops, off Windows, where a test reaches it.
+
 ```
 SYSTEM service (session 0)                 Child's session (winsta0\default)
 ┌──────────────────────────┐               ┌──────────────────────────────────┐

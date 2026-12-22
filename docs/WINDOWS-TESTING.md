@@ -12,7 +12,7 @@ Run through it once on his PC after installing.
 
 ## Short on time? Do these nine first
 
-The full list is 278 items, which is why it keeps not happening. These nine are the ones whose
+The full list is 279 items, which is why it keeps not happening. These nine are the ones whose
 answers change what you'd do next — about fifteen minutes, and worth more than the rest combined.
 Each links to its full entry below.
 
@@ -818,8 +818,8 @@ never executed on the platform it was written for.
 **The heading spans a range because nothing has left this section.** The rule below says to move
 verified items out at each release, and no item has been verified one by one — §H16 was reported
 working as a whole — so no commit in this repository's history has ever recorded a ticked box in
-this file, in any section. So H has accumulated rather than turned over: 100 items across §H1–§H17,
-where it held 98 at §H16's writing, 88 at §H15's, 83 at §H14's, 76 at §H13's, 66 at `v0.12.1`, 61 at
+this file, in any section. So H has accumulated rather than turned over: 101 items across §H1–§H18,
+where it held 100 at `v0.14.1`, 98 at §H16's writing, 88 at §H15's, 83 at §H14's, 76 at §H13's, 66 at `v0.12.1`, 61 at
 `v0.11.0`, 59 at `v0.10.0`, 53 before that release's work began, 45 at `v0.9.0`, 38 at `v0.8.0` and
 32 at `v0.7.0`. The one thing that improved at `v0.8.0` is that its headline feature arrived *with*
 its checklist item (§H8) instead of being added to the list later or not at all, which is the
@@ -1410,6 +1410,20 @@ no such popup has been shown on the PC.
       30-minute limit; keep it open. **Expect** the PC's three warnings (*… of screen time left*)
       and no *Notepad.exe: … left today* popup: by the time Notepad would warn, the PC has less
       time left or is locked. That proves the two countdowns do not pile up for one ending.
+
+### H18. A video nobody touches (new after 0.14.1)
+
+A limit on a page used to stop counting three minutes after the last key press or mouse movement.
+Tested off Windows from the watcher's timers to the close
+(`rules::a_video_nobody_touches_is_closed_at_its_limit`); the loop that feeds those timers runs only
+on the PC.
+
+- [ ] **An untouched video spends its limit.** Give a group `Test` the word `youtube` and a limit of
+      6 minutes. As him, start a YouTube video longer than that in Chrome, in front, and touch
+      neither mouse nor keyboard. **Expect** Chrome to close after about 6 minutes, and the Today
+      card to have shown the group's web minutes rising past 3. That proves page time goes on without
+      input. If the screen locks itself first, lengthen that setting for the test: a locked screen is
+      meant to stop the count.
 
 ## Troubleshooting
 

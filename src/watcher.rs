@@ -2,7 +2,7 @@
 //! child's session by [`crate::session`].
 //!
 //! It answers one question, once every 30 seconds: which apps had focus, and for how long. The
-//! accounting itself is [`crate::foreground::Tracker`], which is pure and unit-tested on any
+//! accounting itself is [`crate::foreground::Trackers`], which is pure and unit-tested on any
 //! platform; everything here is the Win32 shell that feeds it and the loop that reports.
 //!
 //! # Why this cannot live in the service
@@ -49,7 +49,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WINEVENT_SKIPOWNPROCESS,
 };
 
-use crate::foreground::Tracker;
+use crate::foreground::Trackers;
 
 /// How often the loop reconciles against the real foreground window when no event has arrived.
 /// Deliberately not the 1-second poll ActivityWatch uses: the hook already provides the low-latency
@@ -59,11 +59,6 @@ const POLL: Duration = Duration::from_secs(5);
 /// How often a sample is written to stdout. Matches the rules enforcer's own tick, so the service
 /// folds in roughly one sample per tick and a crash costs at most one interval.
 const EMIT: Duration = Duration::from_secs(30);
-
-/// How long without input before the user counts as away. 180s matches ActivityWatch's default:
-/// long enough that reading a page or watching a video still counts as use, short enough that a
-/// PC abandoned with a game open stops accruing.
-const IDLE_AFTER: Duration = Duration::from_secs(180);
 
 /// Shortest gap between two reads of the desktop, however many focus events arrive.
 ///
@@ -175,15 +170,10 @@ pub fn run() -> Result<()> {
 /// The measuring loop: wake on a focus event or every [`POLL`], re-read the truth, and report every
 /// [`EMIT`].
 fn worker(rx: &Receiver<()>) {
-    // Two trackers over the same state machine: one keyed by executable, one by browser page
-    // title. They are separate rather than one map because the keys are different kinds of thing —
-    // `"chrome.exe"` is a program the enforcement tally also knows about, `"Roblox"` is what a tab
-    // happened to say — and because the second is unbounded where the first is not.
-    let mut apps = Tracker::new();
-    let mut pages = Tracker::capped(crate::foreground::MAX_PAGES);
-    // A third, for app-group words: the same page as a visit that also names the browser, so the
-    // service knows what to close. Capped like the titles, because its keys are the titles.
-    let mut web = Tracker::capped(crate::foreground::MAX_PAGES);
+    // Three timers over the same state machine, keyed by executable, by browser page title and by
+    // page visit for app-group words. Which of them stops for an absent user is decided in
+    // `Trackers`, where a test can reach it.
+    let mut trackers = Trackers::new();
     let started = Instant::now();
     let mut last_emit = Duration::ZERO;
 
@@ -217,31 +207,23 @@ fn worker(rx: &Receiver<()>) {
         if last_resolve.is_none_or(|t| t.elapsed() >= MIN_GAP) {
             last_resolve = Some(Instant::now());
 
-            // Read the world once. Both trackers are fed from a single observation so they cannot
+            // Read the world once. Every timer is fed from a single observation so they cannot
             // disagree about it: two `GetForegroundWindow` calls can straddle a focus change and
             // attribute the app and the page title to different windows, and two
-            // `GetLastInputInfo` calls can leave one tracker idle while the other is active.
+            // `GetLastInputInfo` calls can leave one timer idle while the other is active.
             // Cheaper too, but coherence is the reason.
             let seen = observe(&mut resolver);
-
-            // Idle first, so the focus updates below bank against the correct active/away state.
-            let (away, since) =
-                crate::foreground::idle_state(now_ms, seen.idle_ms, IDLE_AFTER.as_millis() as u64);
-            apps.set_idle(away, since);
-            pages.set_idle(away, since);
-            web.set_idle(away, since);
-
-            apps.focus(seen.app.as_deref(), now_ms);
-            pages.focus(seen.page.as_deref(), now_ms);
-            web.focus(seen.visit.as_deref(), now_ms);
+            trackers.observe(
+                now_ms,
+                seen.idle_ms,
+                seen.app.as_deref(),
+                seen.page.as_deref(),
+                seen.visit.as_deref(),
+            );
         }
 
         if elapsed.saturating_sub(last_emit) >= EMIT {
-            emit(&crate::foreground::Sample {
-                apps: apps.drain(now_ms),
-                pages: pages.drain(now_ms),
-                web: web.drain(now_ms),
-            });
+            emit(&trackers.drain(now_ms));
             last_emit = elapsed;
         }
     }

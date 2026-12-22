@@ -84,12 +84,12 @@ and `clippy -D warnings` on Linux and on a `windows-latest` runner, cross-compil
 binary attestation.
 
 What it was **not** verified by: running on the machine it is for. Section H of
-[WINDOWS-TESTING.md](WINDOWS-TESTING.md) carries 100 items across §H1–§H17, 0.11.0's words on app
+[WINDOWS-TESTING.md](WINDOWS-TESTING.md) carries 101 items across §H1–§H18, 0.11.0's words on app
 groups brought seven more in §D2b, and of all those only §H16, the service lock, has been reported
 run on Windows (2026-12-22, as a whole, on 0.14.0). Which features they cover and what each release
 added is told once, in that section's preamble, rather than repeated here. Worth stating exactly:
 **no commit in this repository's history has ever recorded a ticked item in that file**, in any
-section, so all 278 boxes it carries are still open. The three gates that were green when it shipped
+section, so all 279 boxes it carries are still open. The three gates that were green when it shipped
 are the same three that were green when `install` failed on real hardware and again when
 `remove_file` turned out not to be exclusive. That is not an argument for distrusting them; it is
 the reason the section below exists and the reason the checklist is the only method here with a
@@ -345,6 +345,9 @@ expensive one.
 with a controller on the desk.
 
 ### O18 · Idle time is discarded rather than reported, so passive viewing vanishes
+
+**A report-only gap now.** Page limits lost the same time, which let a video run past one; the visits
+they are charged from no longer stop for an absent user (`foreground::Trackers::observe`).
 
 Same mechanism as O17, different victim. Because `bank` credits zero while idle, **any** use that
 generates no keyboard or mouse input disappears after 180 seconds: a 40-minute YouTube video counts as

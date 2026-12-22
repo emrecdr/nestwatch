@@ -94,6 +94,38 @@ export function contrastRatio(a, b) {
 }
 
 /**
+ * WCAG contrast ratio of `fg` painted at `alpha` over `bg`, or null if either cannot be read.
+ *
+ * `opacity` is composited on the encoded sRGB values, not in linear light, so the mix happens
+ * before the luminance is taken. `alpha` of 1 is `contrastRatio`, which the test pins.
+ */
+export function fadedRatio(fg, bg, alpha) {
+  const [f, b] = [fg, bg].map((c) => oklchToLinearSrgb(c)?.map((v) => encode(clamp01(v))));
+  if (!f || !b) return null;
+  const decode = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const lum = ([r, g, l]) => 0.2126 * decode(r) + 0.7152 * decode(g) + 0.0722 * decode(l);
+  const [x, y] = [lum(f.map((c, i) => c * alpha + b[i] * (1 - alpha))), lum(b)];
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+}
+
+/**
+ * The colour each `text-<role>` class paints in each theme: `{ light: {role: oklch}, dark: … }`.
+ *
+ * A role with an `--ink-<role>` token in a theme's block paints that; every other role, and an ink
+ * that points back at its own theme colour, is left out, which leaves the theme's colour standing.
+ */
+export function inks(css) {
+  const out = { light: {}, dark: {} };
+  for (const [, selector, body] of css.matchAll(/([^{}]*)\{([^{}]*--ink-[^{}]*)\}/g)) {
+    const theme = /dim|:not\(\[data-theme/.test(selector) ? "dark" : "light";
+    for (const [, role, value] of body.matchAll(/--ink-([a-z]+):\s*(oklch\([^)]*\))/g)) {
+      out[theme][role] = value;
+    }
+  }
+  return out;
+}
+
+/**
  * Every daisyUI theme block in the compiled stylesheet, as `{ selector, colors }`.
  *
  * A theme is recognised by carrying `--color-base-100`, rather than by matching a selector: the

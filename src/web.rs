@@ -1396,11 +1396,13 @@ mod tests {
 
         // A floor, not a count: the failure this guards against is the scan silently finding
         // nothing — a renamed convention, a reformat — at which point the loop below passes
-        // vacuously and this guard reports coverage it no longer has. Sixteen since the Activity
-        // card's colours and marks were named by `*Class` methods, so every name it paints is here.
+        // vacuously and this guard reports coverage it no longer has. It covers every colour and
+        // mark the Activity card names, and the one step of quiet text, which two methods share.
         assert!(
-            built.len() >= 16,
-            "only {} runtime-built classes found in assets/app.js, expected at least sixteen.              The scan has stopped finding `*Class` methods — check the convention it relies on              (a method named `…Class` at four-space indent, returning string literals) before              lowering this floor.",
+            built.len() >= 15,
+            "only {} runtime-built classes found in assets/app.js, fewer than the floor. The scan has \
+             stopped finding `*Class` methods — check the convention it relies on (a method named \
+             `…Class` at four-space indent, returning string literals) before lowering it.",
             built.len()
         );
 

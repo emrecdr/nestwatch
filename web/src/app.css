@@ -109,6 +109,47 @@
   border-right: 4px solid transparent;
   border-top: 6px solid var(--color-error);
 }
+/* Coloured words. daisyUI's status colours are made to stand behind dark text, and in the light theme
+   they are far too pale to be the text: its green and amber measured 1.96:1 and 1.76:1 on a card,
+   where WCAG AA asks 4.5:1, and those are the colours of "Enforcement running" and the minutes left.
+   So the light theme writes them in a darker step of the same hue, and dim keeps its own, which
+   pass. Selectors as for the chart colours above; `contrast.test.js` measures every use. */
+:root {
+  --ink-success: oklch(50% 0.13 163);
+  --ink-warning: oklch(52% 0.12 84);
+  --ink-error: oklch(52% 0.2 13.4);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --ink-success: var(--color-success);
+    --ink-warning: var(--color-warning);
+    --ink-error: var(--color-error);
+  }
+}
+[data-theme="dim"] {
+  --ink-success: var(--color-success);
+  --ink-warning: var(--color-warning);
+  --ink-error: var(--color-error);
+}
+.text-success { color: var(--ink-success); }
+.text-warning { color: var(--ink-warning); }
+.text-error { color: var(--ink-error); }
+
+/* The page's one step of quiet text is `opacity-70`: anything fainter falls under AA in dim. These
+   three are faded by daisyUI and Tailwind themselves, further than that, so they are brought to the
+   same step: a control's label, a table's headings, and the example in an empty field. */
+.label { color: color-mix(in oklab, currentcolor 70%, transparent); }
+.table :where(thead, tfoot) { color: color-mix(in oklab, var(--color-base-content) 70%, transparent); }
+::placeholder { color: color-mix(in oklab, currentcolor 70%, transparent); }
+
+/* Fingers. The smallest buttons are 24px tall, which meets the WCAG minimum for a pointer and is easy
+   to miss with a thumb, and a miss between +15 and +60 or on Kill is not free. A joined row (theme,
+   language) grows in height only: its neighbours share an edge and the row has to fit a phone. */
+@media (pointer: coarse) {
+  .btn-xs { --size: 2.25rem; }
+  .btn-xs:not(.join-item) { min-width: 2.75rem; }
+}
+
 /* Disclosure arrow for the collapsed cards.
    The five rarely-touched panels are <details>, so a parent scrolling a phone passes five headings
    instead of five full cards. Plain <details> needs no JavaScript and stays keyboard- and

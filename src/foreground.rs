@@ -603,6 +603,69 @@ impl Default for Tracker {
     }
 }
 
+/// How long without input before the user counts as away, for the report. Matches ActivityWatch's
+/// default: long enough that reading a page still counts as use, short enough that a PC abandoned
+/// with a game open stops accruing.
+pub const IDLE_AFTER: std::time::Duration = std::time::Duration::from_secs(180);
+
+/// The watcher's three timers, fed together from one reading of the desktop.
+///
+/// Here rather than in the watcher's loop, which only Windows compiles, so that which of them stops
+/// for an absent user is decided where a test can reach it.
+pub struct Trackers {
+    apps: Tracker,
+    pages: Tracker,
+    web: Tracker,
+}
+
+impl Trackers {
+    pub fn new() -> Self {
+        Self {
+            apps: Tracker::new(),
+            pages: Tracker::capped(MAX_PAGES),
+            web: Tracker::capped(MAX_PAGES),
+        }
+    }
+
+    /// Fold in one reading: the program in front, its page title and its visit key when it is a
+    /// known browser, and how long ago the last keyboard or mouse input was.
+    pub fn observe(
+        &mut self,
+        now_ms: u64,
+        idle_ms: u64,
+        app: Option<&str>,
+        page: Option<&str>,
+        visit: Option<&str>,
+    ) {
+        // Idle first, so the focus updates below bank against the correct active/away state.
+        let (away, since) = idle_state(now_ms, idle_ms, IDLE_AFTER.as_millis() as u64);
+        self.apps.set_idle(away, since);
+        self.pages.set_idle(away, since);
+        // Not `web`. A limit on a page is charged only the seconds counted here, and a video needs no
+        // input, so stopping for an absent user let one run past its limit. A program's limit counts
+        // while the program runs, touched or not, and a page's now counts the same way.
+
+        self.apps.focus(app, now_ms);
+        self.pages.focus(page, now_ms);
+        self.web.focus(visit, now_ms);
+    }
+
+    /// Everything counted since the last drain, as the report the watcher sends.
+    pub fn drain(&mut self, now_ms: u64) -> Sample {
+        Sample {
+            apps: self.apps.drain(now_ms),
+            pages: self.pages.drain(now_ms),
+            web: self.web.drain(now_ms),
+        }
+    }
+}
+
+impl Default for Trackers {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Where the watcher's samples wait between the reader thread that receives them and the enforcer
 /// tick that folds them into the day's tally.
 ///
@@ -1052,6 +1115,42 @@ mod tests {
             Some(&5),
             "only the 5s before going idle counts"
         );
+    }
+
+    /// A page somebody only watches: the visit a limit counts runs on while the report's two
+    /// timers stop. Dropping it for want of input let a full-screen video run past any limit on its
+    /// page, because the service charges a page limit nothing but these seconds.
+    #[test]
+    fn a_watched_page_keeps_counting_for_limits_and_stops_for_the_report() {
+        let mut t = Trackers::new();
+        let idle_secs = IDLE_AFTER.as_secs();
+        let watched = idle_secs * 4;
+        for s in (0..=watched).step_by(5) {
+            t.observe(
+                s * 1000,
+                s * 1000,
+                Some("chrome.exe"),
+                Some("Long video"),
+                Some("visit"),
+            );
+        }
+        let got = t.drain(watched * 1000);
+
+        assert_eq!(got.web.get("visit"), Some(&watched), "what a limit counts");
+        assert_eq!(got.apps.get("chrome.exe"), Some(&idle_secs), "the report");
+        assert_eq!(got.pages.get("Long video"), Some(&idle_secs), "the report");
+    }
+
+    /// The other half: counting on without input must not mean counting a page that has gone. No
+    /// window is in front at the lock screen, and another program in front carries no visit.
+    #[test]
+    fn a_page_no_longer_in_front_stops_counting_for_limits() {
+        let mut t = Trackers::new();
+        t.observe(0, 0, Some("chrome.exe"), Some("Video"), Some("visit"));
+        t.observe(10_000, 10_000, None, None, None);
+        t.observe(20_000, 20_000, Some("notepad.exe"), None, None);
+
+        assert_eq!(t.drain(60_000).web.get("visit"), Some(&10));
     }
 
     #[test]

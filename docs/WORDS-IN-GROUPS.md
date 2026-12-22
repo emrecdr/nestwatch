@@ -381,6 +381,10 @@ Known and accepted, and the dashboard hint and README say so:
 
 * Videos, searches and articles that mention the word count, and are closed once the pool is spent.
   That is what the parent asked for: every address and every tab title containing the word.
+* A page counts while it is in front and the PC is unlocked, touched or not. A video needs no input,
+  so stopping with the keyboard and mouse, as the report does, let one run past its limit
+  (`foreground::Trackers::observe`). A page left open in front of an empty chair counts as well, as a
+  program left running always has.
 * Closing a browser closes every tab in it, homework included.
 * A browser reopened on a restored matching tab is closed again at the next check.
 * Roblox's launcher and installer match too, so a spent pool also stops a reinstall or relaunch.

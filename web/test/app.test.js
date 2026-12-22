@@ -1943,6 +1943,7 @@ test("the age line reads plainly at every scale and never leaks a raw number", (
     app.now = base + elapsed;
     assert.equal(app.shotAge(), want);
   }
+  assert.equal(app.shotAgeClass(), "opacity-70", "a live view's age is quiet, and still readable");
   app.shotStale = true;
   app.now = base + 4000;
   assert.equal(app.shotAge(), "not updating — last frame 4s ago");
@@ -4190,13 +4191,60 @@ test("a countdown row says what it counted down and how much was left", () => {
   assert.equal(app.usageDetail({ event: "budget_countdown", minutes_remaining: 1 }), "1 dk kaldı");
 });
 
+// What a parent opens the page to do comes before what they set up once. On a phone every card is a
+// screen's height or more, so the order is the distance: the bonus-time buttons were two screens
+// down, and a child's waiting request further still.
+test("requests and today's time come before everything else on the page", READS_SOURCE, () => {
+  const html = stripHtml(asset("index.html")).text;
+  const at = (needle) => {
+    const i = html.indexOf(needle);
+    assert.ok(i >= 0, `the page no longer has ${needle}`);
+    return i;
+  };
+  const order = [
+    'aria-label="At a glance"',
+    'x-show="showRequests()">',
+    "grantExtra(15)",
+    'x-text="t(\'refusedToday\')"',
+    'x-text="t(\'screen\')"',
+  ].map(at);
+  assert.deepEqual(order, [...order].sort((a, b) => a - b), "summary, requests, today, then the rest");
+});
+
+test("the note on how app names match is given once, before both lists it covers", READS_SOURCE, () => {
+  const html = stripHtml(asset("index.html")).text;
+  assert.equal(html.split("t('appNamesHint')").length - 1, 1, "the same paragraph twice is a scroll");
+  const hint = html.indexOf("t('appNamesHint')");
+  assert.ok(hint < html.indexOf("t('blockedAppsKilledOnSight')"), "before the blocked apps");
+  assert.ok(html.indexOf("t('blockedAppsKilledOnSight')") < html.indexOf("t('perAppDailyLimits')"));
+});
+
+test("the screenshot box is small on a phone until there is a picture to show", READS_SOURCE, () => {
+  const box = asset("index.html").match(/<div class="([^"]*)"\s+:class="shotUrl \|\| loadingShot \? '([^']*)' : '([^']*)'">/);
+  assert.ok(box, "the box no longer sizes itself by whether there is a picture");
+  const [, always, filled, empty] = box;
+  assert.doesNotMatch(always, /\bmin-h-/, "a fixed height would win over both");
+  assert.match(filled, /(^|\s)min-h-48\b/);
+  // From `md` up it stands beside another card, which sets the row's height anyway.
+  assert.match(empty, /(^|\s)min-h-16\b.*\bmd:min-h-48\b/);
+});
+
+// +15, +30 and +60 stand next to each other and Kill ends a program, so a miss costs something.
+test("small buttons grow under a finger", READS_SOURCE, () => {
+  const css = asset("app.css");
+  const coarse = [...css.matchAll(/@media \(pointer:\s*coarse\)\{((?:[^{}]*\{[^{}]*\})*)\}/g)].map((m) => m[1]).join("");
+  const size = coarse.match(/\.btn-xs\{--size:([\d.]+)rem/);
+  assert.ok(size && Number(size[1]) >= 2.25, `a btn-xs is ${size?.[1] ?? "not resized"} on a touch screen`);
+  assert.match(coarse, /\.btn-xs:not\(\.join-item\)\{min-width:2\.75rem\}/, "wide enough to tell +15 from +30");
+});
+
 // An app's warning ends with a link to the child's page, and the request it leads to, approved, adds
 // to the whole PC's day: the app still closes at its own limit. The panel where the parent decides
 // says so, and points at the raise that does give one app more.
 test("the requests panel says an approval adds time to the whole PC, not to one app", READS_SOURCE, () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
   const html = readFileSync(join(root, "assets", "index.html"), "utf8");
-  const panel = html.slice(html.indexOf("More-time requests"), html.indexOf("<!-- Time codes -->"));
+  const panel = html.slice(html.indexOf("More-time requests"), html.indexOf("Today's screen time"));
   assert.match(panel, /x-text="t\('approveAddsPcTime'\)"/, "the sentence sits in the requests panel");
   const app = loadApp();
   for (const [lang, raise] of [["en", "More today"], ["nl", "Meer vandaag"], ["tr", "Bugün daha fazla"]]) {

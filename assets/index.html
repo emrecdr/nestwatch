@@ -228,301 +228,56 @@
             </div>
           </section>
 
-          <!-- What this tool refused today.
-               Absent on a quiet day, which is nearly every day — the same rule as the certificate
-               line above. A card that reads "0, 0, 0" every evening is a card that stops being
-               read, and this one has to still be noticeable on the evening it is not zero.
-               The counts come from the server already summed (`refused_total`), so nothing here
-               decides what counts as a refusal. -->
-          <section class="card bg-base-100 shadow md:col-span-2" x-show="refusedAny" x-cloak
-                   aria-label="What was refused today">
-            <div class="card-body">
-              <h2 class="card-title text-base" x-text="t('refusedToday')"></h2>
-              <!-- States what the tool did, not what anyone meant by it. A machine that genuinely
-                   crossed a time zone produces the same first line as one whose clock was moved
-                   on purpose, and this card does not pretend to tell them apart. -->
-              <p class="text-sm opacity-70" x-text="t('thingsThisPcTriedThat')"></p>
-              <ul class="mt-1 space-y-1 text-sm" aria-live="polite" aria-atomic="true">
-                <template x-for="r in refusedRows()" :key="r.key">
-                  <li class="flex items-baseline gap-2">
-                    <span class="badge badge-warning badge-sm" x-text="r.count"></span>
-                    <span x-text="r.text"></span>
-                  </li>
-                </template>
-              </ul>
-            </div>
-          </section>
-
-          <!-- Screenshot -->
-          <section class="card bg-base-100 shadow">
-            <div class="card-body">
-              <!-- `flex-wrap` here as well as on the group inside it. Once the cards stopped
-                   forcing the page wider than the phone, this header was the narrowest it had
-                   ever actually had to be, and a nowrap row squeezed the heading against a
-                   control group that is two lines tall on a phone. Letting the outer row break
-                   puts the controls on their own line instead of compressing the title. -->
-              <div class="flex flex-wrap items-center justify-between gap-2">
-                <h2 class="card-title text-base" x-text="t('screen')"></h2>
-                <div class="flex flex-wrap items-center gap-2">
-                  <label class="label cursor-pointer gap-2 py-0">
-                    <span class="text-xs" x-text="t('live')"></span>
-                    <input type="checkbox" class="toggle toggle-primary toggle-sm"
-                           x-model="autoRefresh" @change="toggleAutoRefresh()" />
-                  </label>
-                  <!-- Cadence. Only shown while Live is on, because off it controls nothing and
-                       would be one more thing to read on a card that already has three buttons.
-                       `btn-active` rather than `btn-primary` for the chosen one: primary is
-                       reserved for actions that DO something (Save, Take screenshot), and using it
-                       for a settled choice made a selection look like a pending action.
-                       The `: 'btn-ghost'` half is load-bearing and must not become `: ''`.
-                       `btn-active` is a subtle fill in this theme; it reads as selected only
-                       because its neighbours have no button chrome, which is what `btn-ghost`
-                       removes. Against plain `btn` neighbours it measured 1.04:1 — invisible.
-                       Nothing automated catches that: `aria-pressed` is still correct, and
-                       `btn-active` still has a CSS rule, so every gate passes. -->
-                  <div x-show="autoRefresh" x-cloak class="join" role="group"
-                       aria-label="How often the live view refreshes">
-                    <template x-for="o in refreshOptions" :key="o.ms">
-                      <button class="btn btn-xs join-item"
-                              :class="o.ms === _refreshMs ? 'btn-active' : 'btn-ghost'"
-                              :aria-pressed="o.ms === _refreshMs"
-                              @click="setRefreshMs(o.ms)"
-                              x-text="o.label"></button>
-                    </template>
-                  </div>
-                  <button class="btn btn-ghost btn-sm" @click="openShotFull()"
-                          :disabled="!shotUrl" title="Expand to fill the window (Esc to close)" x-text="t('expand')"></button>
-                  <button class="btn btn-primary btn-sm" @click="takeScreenshot()" :disabled="loadingShot">
-                    <span x-show="loadingShot" class="loading loading-spinner loading-xs"></span>
-                    Take screenshot
-                  </button>
-                </div>
-              </div>
-              <div class="mt-2 flex min-h-48 items-center justify-center rounded-lg bg-base-300">
-                <template x-if="!shotUrl && !loadingShot">
-                  <span class="opacity-50" x-text="t('noScreenshotYet')"></span>
-                </template>
-                <template x-if="shotUrl">
-                  <!-- The thumbnail is deliberately capped: this card shares a row, and a 4K
-                       desktop shrunk into it is unreadable anyway. Clicking opens the full-size
-                       view, which is where you actually look at what he is doing. -->
-                  <img :src="shotUrl" alt="screen of the monitored PC — click to enlarge"
-                       class="max-h-96 w-full cursor-zoom-in rounded-lg object-contain"
-                       @click="openShotFull()" />
-                </template>
-              </div>
-              <!-- How old the picture is, and whether it is still arriving. Two elements, because
-                   what a sighted parent wants from this line and what a screen reader should say
-                   are opposites.
-
-                   The visible one counts up. `shotAge()` reads `now`, which `startShotClock` ticks
-                   at 1 Hz for as long as a frame is on screen — not only while Live is on. It is
-                   therefore **not** a live region: announcing it would read a new string every
-                   second, indefinitely, burying the one transition that matters under a stopwatch.
-                   It used to carry `aria-live="polite"`, which is where that came from.
-
-                   The announced one is the transition itself. Its text is empty while frames are
-                   arriving and changes only when `shotStale` flips, so the region updates once per
-                   stall rather than once per second — a screen reader hears the view stop, and
-                   hears nothing while it is healthy. `aria-atomic` because the sentence is
-                   rewritten whole; `sr-only` because the colour change already carries it for
-                   anyone who can see it. Without some form of this line a frozen live view and a
-                   motionless child are the same picture, which is the failure the original comment
-                   was right about even though the markup under it announced the clock instead. -->
-              <p x-show="shotAt" x-cloak class="mt-1 text-xs"
-                 :class="shotAgeClass()" x-text="shotAge()"></p>
-              <p class="sr-only" role="status" aria-live="polite" aria-atomic="true"
-                 x-text="shotStale ? 'Live view stopped updating.' : ''"></p>
-            </div>
-          </section>
-
-          <!-- Say something to him.
-               Placed under the live view on purpose: the two belong together — you look at the
-               screen, then you say something about it. It is also the only control on this page
-               whose text is the parent's rather than the system's, which is why the box carries a
-               character count instead of silently truncating. See `api::send_message` for why the
-               answer reports whether it was actually shown. -->
-          <section class="card bg-base-100 shadow">
-            <div class="card-body">
-              <h2 class="card-title text-base" x-text="t('saySomething')"></h2>
-              <p class="text-sm opacity-70" x-text="t('saySomethingHint')"></p>
-              <textarea class="textarea w-full" rows="2" maxlength="500"
-                        x-model="messageText" :aria-label="t('saySomething')"
-                        :placeholder="t('saySomethingPlaceholder')"></textarea>
-              <div class="flex flex-wrap items-center gap-3">
-                <button class="btn btn-primary btn-sm" @click="sendMessage()"
-                        :disabled="sendingMessage || !messageText">
-                  <span x-show="sendingMessage" class="loading loading-spinner loading-xs"></span>
-                  <span x-text="t('send')"></span>
-                </button>
-                <span class="text-xs opacity-60" x-text="messageLeft()"></span>
-                <!-- Whether it reached his screen, which is the difference between being ignored
-                     and nobody being there. Blank until something has been sent. -->
-                <span class="text-xs" :class="messageDelivered ? 'text-success' : 'text-warning'"
-                      x-show="messageDelivered !== null" x-cloak x-text="messageStatus()"></span>
-              </div>
-            </div>
-          </section>
-
-          <!-- Processes -->
-          <section class="card bg-base-100 shadow">
+          <!-- More-time requests. Above everything but the summary: it is on the page only while
+               somebody is waiting for an answer, and on a phone every card below it is a scroll. -->
+          <section class="card bg-base-100 shadow md:col-span-2" x-show="showRequests()">
             <div class="card-body">
               <div class="flex items-center justify-between">
-                <h2 class="card-title text-base" x-text="t('runningApps')"></h2>
-                <button class="btn btn-ghost btn-sm" @click="loadProcesses()" :disabled="loadingProcs">
-                  <span x-show="loadingProcs" class="loading loading-spinner loading-xs"></span>
-                  <span x-text="t('refresh')"></span>
-                </button>
+                <!-- The heading, not the table, is the live region: a request arriving mid-session
+                     should announce "More-time requests 2", not re-read every row. The child is
+                     waiting on this one — it is the panel where a missed update has a person
+                     behind it. -->
+                <h2 class="card-title text-base" aria-live="polite" aria-atomic="true">
+                  More-time requests
+                  <span class="badge badge-primary" x-text="requestBadgeCount()"></span>
+                </h2>
+                <button class="btn btn-ghost btn-sm" @click="loadTimeRequests()" x-text="t('refresh')"></button>
               </div>
-              <div class="mt-2 max-h-96 overflow-y-auto">
+              <!-- The card is on screen and the answer is unknown, which is the state that used to
+                   render as nothing at all. Say so plainly: a child may be waiting behind it. -->
+              <template x-if="timeRequests === null">
+                <p class="mt-2 text-sm opacity-70" x-text="t('couldnTReachTheService')"></p>
+              </template>
+
+              <div class="mt-2 max-h-72 overflow-y-auto" x-show="timeRequests !== null">
                 <table class="table table-pin-rows table-sm">
                   <thead>
-                    <tr><th scope="col" x-text="t('app')"></th><th scope="col" class="text-right" x-text="t('memory')"></th><th scope="col"><span class="sr-only" x-text="t('actions')"></span></th></tr>
+                    <tr><th scope="col" x-text="t('time')"></th><th scope="col" x-text="t('minutes')"></th><th scope="col" x-text="t('reason')"></th><th scope="col"><span class="sr-only" x-text="t('actions')"></span></th></tr>
                   </thead>
                   <tbody>
-                    <template x-for="p in processes" :key="p.pid">
+                    <template x-for="r in timeRequestRows" :key="r.id">
                       <tr>
-                        <td class="truncate" x-text="p.name"></td>
-                        <td class="text-right whitespace-nowrap" x-text="fmtBytes(p.memory_bytes)"></td>
-                        <td class="text-right">
-                          <button class="btn btn-error btn-xs" @click="askKill(p)" x-text="t('kill')"></button>
+                        <td class="whitespace-nowrap" x-text="fmtTime(r.ts)"></td>
+                        <td x-text="r.minutes"></td>
+                        <td class="truncate" x-text="r.reason || '—'"></td>
+                        <td class="text-right whitespace-nowrap">
+                          <button class="btn btn-success btn-xs" @click="resolveTimeRequest(r.id, 'approve')" x-text="t('approve')"></button>
+                          <button class="btn btn-error btn-xs" @click="resolveTimeRequest(r.id, 'deny')" x-text="t('deny')"></button>
                         </td>
                       </tr>
-                    </template>
-                    <template x-if="processes.length === 0 && !loadingProcs">
-                      <tr><td colspan="3" class="text-center opacity-50" x-text="t('noProcesses')"></td></tr>
                     </template>
                   </tbody>
                 </table>
               </div>
+              <!-- Approving adds to the whole PC's day, never to one app's limit, so a request sent
+                   from an app's warning and approved still leaves that app closing at its limit.
+                   Said here, where the parent decides, with the raise that does give one app more. -->
+              <p class="mt-2 text-sm opacity-70" x-show="timeRequests !== null" x-text="t('approveAddsPcTime')"></p>
             </div>
           </section>
 
-          <!-- Curfew -->
-          <section class="card bg-base-100 shadow md:col-span-2">
-            <div class="card-body">
-              <div class="flex items-center justify-between">
-                <h2 class="card-title text-base" x-text="t('curfew')"></h2>
-                <!-- Visible state beside the switch, not only an `aria-label`. A bare toggle names
-                     itself for a screen reader and leaves a sighted parent guessing, and this is
-                     the control that decides whether a child's PC powers itself off at night. The
-                     rules card's equivalent switch has read "Paused / Enforcing / Nothing set up
-                     yet" all along; the two doing the same job and looking different was the gap. -->
-                <label class="flex items-center gap-2 cursor-pointer">
-                  <span class="text-sm" x-text="curfewStateLabel()"></span>
-                  <input type="checkbox" class="toggle toggle-sm toggle-warning"
-                         x-model="curfew.enabled" :aria-label="t('curfew')" />
-                </label>
-              </div>
-              <p class="text-sm opacity-70" x-text="t('whenThePcIsOn')"></p>
-
-              <!-- Simple single window (shown until you add day-specific schedules) -->
-              <template x-if="!curfew.windows || curfew.windows.length === 0">
-                <div class="mt-2 flex flex-wrap items-end gap-3">
-                  <label class="flex flex-col">
-                    <span class="text-sm mb-1" x-text="t('from')"></span>
-                    <input type="time" x-model="curfew.start" class="input w-28" />
-                  </label>
-                  <label class="flex flex-col">
-                    <span class="text-sm mb-1" x-text="t('until')"></span>
-                    <input type="time" x-model="curfew.end" class="input w-28" />
-                  </label>
-                </div>
-              </template>
-
-              <!-- Per-day schedules (authoritative when present) -->
-              <template x-if="curfew.windows && curfew.windows.length > 0">
-                <div class="mt-2 flex flex-col gap-3">
-                  <template x-for="(w, i) in curfew.windows" :key="i">
-                    <div class="flex flex-wrap items-end gap-2 rounded-lg bg-base-200 p-2">
-                      <!-- Explicit widths on the time fields. daisyUI 5's `.input` is a flex box with
-                           `flex-shrink: 1` and no width of its own, so in this row it collapsed to
-                           roughly 39px of content — enough for "22:00" at 33px and nothing else. The
-                           native picker indicator is a flex item on the same track, so it rendered
-                           on top of the digits. Found by looking at it; `scrollWidth` equals
-                           `clientWidth` here, so nothing measures it as overflowing. -->
-                      <label class="flex flex-col">
-                        <span class="mb-1 text-xs" x-text="t('from')"></span>
-                        <input type="time" x-model="w.start" class="input input-sm w-24" />
-                      </label>
-                      <label class="flex flex-col">
-                        <span class="mb-1 text-xs" x-text="t('until')"></span>
-                        <input type="time" x-model="w.end" class="input input-sm w-24" />
-                      </label>
-                      <div class="flex items-end gap-1">
-                        <!-- `w-6` on the label, not a bigger box on the input. WCAG 2.2 SC 2.5.8
-                             measures the *target* — the area that accepts the click — and a
-                             <label> wrapping an input forwards clicks, so the target here is the
-                             label. Measured before: 17.6 x 32px with a 21.6px centre-to-centre
-                             pitch, which fails the 24px minimum on the horizontal axis and fails
-                             the spacing exception with it. Height already passed. 24px wide plus
-                             the parent's `gap-1` puts the pitch at 28px, so both pass without
-                             making the checkboxes themselves any larger. These are the fiddliest
-                             controls on the page and they are aimed at with a thumb. -->
-                        <template x-for="d in dayOptions" :key="d.key">
-                          <label class="flex w-6 flex-col items-center text-xs">
-                            <span class="opacity-70" x-text="d.short"></span>
-                            <input type="checkbox" class="checkbox checkbox-xs"
-                                   :aria-label="d.full" x-model="w.days[d.key]" />
-                          </label>
-                        </template>
-                      </div>
-                      <button class="btn btn-ghost btn-xs" aria-label="Remove window" @click="removeWindow(i)">✕</button>
-                      <!-- What this window will actually do, beside the window and updating as the
-                           boxes change. Clearing every box means every day, which is the opposite
-                           of what clearing every box looks like it means — so it is said here in
-                           words rather than left to a note further down that never reacts. -->
-                      <p class="w-full text-xs"
-                         :class="windowDaysImplicit(w) ? 'text-warning' : 'opacity-60'"
-                         x-text="windowDayLabel(w)"></p>
-                    </div>
-                  </template>
-                  <p class="text-xs opacity-60" x-text="t('tickingNoDaysMeansThe')"></p>
-                </div>
-              </template>
-
-              <!-- Push tonight's bedtime back, once.
-                   The control that was missing, and the reason approving a screen-time request
-                   after bedtime looked like it worked and did not: the two are independent limits,
-                   and until now only screen time could be granted more. Separate from the bonus
-                   buttons on the Today card on purpose — approving a request should not quietly
-                   move bedtime every time a parent says yes at eleven o'clock.
-                   Shown only while curfew is on, since with it off there is nothing to extend.
-                   `btn-outline`, matching the bonus row it mirrors: this grants something, but it
-                   is not the card's primary action — Save is. -->
-              <div class="mt-3 flex flex-wrap items-center gap-2" x-show="curfew.enabled" x-cloak>
-                <span class="text-sm" x-text="t('laterBedtimeTonight')"></span>
-                <button class="btn btn-outline btn-sm" @click="extendCurfew(15)" :disabled="extendingCurfew">+15</button>
-                <button class="btn btn-outline btn-sm" @click="extendCurfew(30)" :disabled="extendingCurfew">+30</button>
-                <button class="btn btn-outline btn-sm" @click="extendCurfew(60)" :disabled="extendingCurfew">+60</button>
-                <span class="text-xs opacity-70" x-show="curfewUntil" x-cloak
-                      x-text="curfewUntilLabel()"></span>
-                <!-- The way back, shown only while an extension runs. `btn-ghost` beside the
-                     outlined grants: it takes something away rather than granting it, and it is
-                     not the card's primary action either. It shortens the extension to fifteen
-                     minutes from now rather than ending it this instant, so he still gets the
-                     bedtime warning — see `api::undo_curfew_extension`. -->
-                <button class="btn btn-ghost btn-sm" x-show="curfewUntil" x-cloak
-                        @click="undoCurfewExtension()" :disabled="extendingCurfew"
-                        x-text="t('backToNormalBedtime')"></button>
-              </div>
-
-              <div class="mt-3 flex flex-wrap items-end gap-3">
-                <button class="btn btn-ghost btn-sm" @click="addWindow()" x-text="t('addDaySchedule')"></button>
-                <label class="flex flex-col">
-                  <span class="text-sm mb-1" x-text="t('warningSec')"></span>
-                  <input type="number" min="0" max="600" x-model.number="curfew.warn_secs"
-                         class="input w-28" />
-                </label>
-                <button class="btn btn-primary" @click="saveCurfew()" :disabled="savingCurfew">
-                  <span x-show="savingCurfew" class="loading loading-spinner loading-sm"></span>
-                  Save
-                </button>
-              </div>
-            </div>
-          </section>
-
-          <!-- Today's screen time (live tally). Always rendered: `used_mins` is tracked even
+          <!-- Today's screen time (live tally), first of the standing cards because giving more time is
+               the errand a parent comes here for most. Always rendered: `used_mins` is tracked even
                with no budget set, and "he's been on 2h today" is useful on its own. Hiding this
                card on a fresh install removed the one view that shows the tool working.
 
@@ -659,7 +414,7 @@
                               class="btn btn-ghost btn-xs" @click="undoAppExtra('app', a)"
                               :disabled="grantingAppExtra" :aria-label="takeBackLabel('app', a.name)">✕</button></span>
                           </template>
-                          <span class="opacity-60" x-text="t('moreToday')"></span>
+                          <span class="opacity-70" x-text="t('moreToday')"></span>
                           <button class="btn btn-outline btn-xs" @click="grantAppExtra('app', a.name, 15)" :disabled="grantingAppExtra"
                                   :aria-label="moreTodayLabel('app', a.name, 15)">+15</button>
                           <button class="btn btn-outline btn-xs" @click="grantAppExtra('app', a.name, 30)" :disabled="grantingAppExtra"
@@ -699,7 +454,7 @@
                               class="btn btn-ghost btn-xs" @click="undoAppExtra('group', g)"
                               :disabled="grantingAppExtra" :aria-label="takeBackLabel('group', g.name)">✕</button></span>
                           </template>
-                          <span class="opacity-60" x-text="t('moreToday')"></span>
+                          <span class="opacity-70" x-text="t('moreToday')"></span>
                           <button class="btn btn-outline btn-xs" @click="grantAppExtra('group', g.name, 15)" :disabled="grantingAppExtra"
                                   :aria-label="moreTodayLabel('group', g.name, 15)">+15</button>
                           <button class="btn btn-outline btn-xs" @click="grantAppExtra('group', g.name, 30)" :disabled="grantingAppExtra"
@@ -720,9 +475,305 @@
             </div>
           </section>
 
+          <!-- What this tool refused today.
+               Absent on a quiet day, which is nearly every day — the same rule as the certificate
+               line above. A card that reads "0, 0, 0" every evening is a card that stops being
+               read, and this one has to still be noticeable on the evening it is not zero.
+               The counts come from the server already summed (`refused_total`), so nothing here
+               decides what counts as a refusal. -->
+          <section class="card bg-base-100 shadow md:col-span-2" x-show="refusedAny" x-cloak
+                   aria-label="What was refused today">
+            <div class="card-body">
+              <h2 class="card-title text-base" x-text="t('refusedToday')"></h2>
+              <!-- States what the tool did, not what anyone meant by it. A machine that genuinely
+                   crossed a time zone produces the same first line as one whose clock was moved
+                   on purpose, and this card does not pretend to tell them apart. -->
+              <p class="text-sm opacity-70" x-text="t('thingsThisPcTriedThat')"></p>
+              <ul class="mt-1 space-y-1 text-sm" aria-live="polite" aria-atomic="true">
+                <template x-for="r in refusedRows()" :key="r.key">
+                  <li class="flex items-baseline gap-2">
+                    <span class="badge badge-warning badge-sm" x-text="r.count"></span>
+                    <span x-text="r.text"></span>
+                  </li>
+                </template>
+              </ul>
+            </div>
+          </section>
+
+          <!-- Screenshot -->
+          <section class="card bg-base-100 shadow">
+            <div class="card-body">
+              <!-- `flex-wrap` here as well as on the group inside it. Once the cards stopped
+                   forcing the page wider than the phone, this header was the narrowest it had
+                   ever actually had to be, and a nowrap row squeezed the heading against a
+                   control group that is two lines tall on a phone. Letting the outer row break
+                   puts the controls on their own line instead of compressing the title. -->
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h2 class="card-title text-base" x-text="t('screen')"></h2>
+                <div class="flex flex-wrap items-center gap-2">
+                  <label class="label cursor-pointer gap-2 py-0">
+                    <span class="text-xs" x-text="t('live')"></span>
+                    <input type="checkbox" class="toggle toggle-primary toggle-sm"
+                           x-model="autoRefresh" @change="toggleAutoRefresh()" />
+                  </label>
+                  <!-- Cadence. Only shown while Live is on, because off it controls nothing and
+                       would be one more thing to read on a card that already has three buttons.
+                       `btn-active` rather than `btn-primary` for the chosen one: primary is
+                       reserved for actions that DO something (Save, Take screenshot), and using it
+                       for a settled choice made a selection look like a pending action.
+                       The `: 'btn-ghost'` half is load-bearing and must not become `: ''`.
+                       `btn-active` is a subtle fill in this theme; it reads as selected only
+                       because its neighbours have no button chrome, which is what `btn-ghost`
+                       removes. Against plain `btn` neighbours it measured 1.04:1 — invisible.
+                       Nothing automated catches that: `aria-pressed` is still correct, and
+                       `btn-active` still has a CSS rule, so every gate passes. -->
+                  <div x-show="autoRefresh" x-cloak class="join" role="group"
+                       aria-label="How often the live view refreshes">
+                    <template x-for="o in refreshOptions" :key="o.ms">
+                      <button class="btn btn-xs join-item"
+                              :class="o.ms === _refreshMs ? 'btn-active' : 'btn-ghost'"
+                              :aria-pressed="o.ms === _refreshMs"
+                              @click="setRefreshMs(o.ms)"
+                              x-text="o.label"></button>
+                    </template>
+                  </div>
+                  <button class="btn btn-ghost btn-sm" @click="openShotFull()"
+                          :disabled="!shotUrl" title="Expand to fill the window (Esc to close)" x-text="t('expand')"></button>
+                  <button class="btn btn-primary btn-sm" @click="takeScreenshot()" :disabled="loadingShot">
+                    <span x-show="loadingShot" class="loading loading-spinner loading-xs"></span>
+                    Take screenshot
+                  </button>
+                </div>
+              </div>
+              <!-- Short on a phone until there is something to show. From `md` up this card stands
+                   beside another, which sets the height of the row whatever this box does. -->
+              <div class="mt-2 flex items-center justify-center rounded-lg bg-base-300"
+                   :class="shotUrl || loadingShot ? 'min-h-48' : 'min-h-16 md:min-h-48'">
+                <template x-if="!shotUrl && !loadingShot">
+                  <span class="opacity-70" x-text="t('noScreenshotYet')"></span>
+                </template>
+                <template x-if="shotUrl">
+                  <!-- The thumbnail is deliberately capped: this card shares a row, and a 4K
+                       desktop shrunk into it is unreadable anyway. Clicking opens the full-size
+                       view, which is where you actually look at what he is doing. -->
+                  <img :src="shotUrl" alt="screen of the monitored PC — click to enlarge"
+                       class="max-h-96 w-full cursor-zoom-in rounded-lg object-contain"
+                       @click="openShotFull()" />
+                </template>
+              </div>
+              <!-- How old the picture is, and whether it is still arriving. Two elements, because
+                   what a sighted parent wants from this line and what a screen reader should say
+                   are opposites.
+
+                   The visible one counts up. `shotAge()` reads `now`, which `startShotClock` ticks
+                   at 1 Hz for as long as a frame is on screen — not only while Live is on. It is
+                   therefore **not** a live region: announcing it would read a new string every
+                   second, indefinitely, burying the one transition that matters under a stopwatch.
+                   It used to carry `aria-live="polite"`, which is where that came from.
+
+                   The announced one is the transition itself. Its text is empty while frames are
+                   arriving and changes only when `shotStale` flips, so the region updates once per
+                   stall rather than once per second — a screen reader hears the view stop, and
+                   hears nothing while it is healthy. `aria-atomic` because the sentence is
+                   rewritten whole; `sr-only` because the colour change already carries it for
+                   anyone who can see it. Without some form of this line a frozen live view and a
+                   motionless child are the same picture, which is the failure the original comment
+                   was right about even though the markup under it announced the clock instead. -->
+              <p x-show="shotAt" x-cloak class="mt-1 text-xs"
+                 :class="shotAgeClass()" x-text="shotAge()"></p>
+              <p class="sr-only" role="status" aria-live="polite" aria-atomic="true"
+                 x-text="shotStale ? 'Live view stopped updating.' : ''"></p>
+            </div>
+          </section>
+
+          <!-- Say something to him.
+               Placed under the live view on purpose: the two belong together — you look at the
+               screen, then you say something about it. It is also the only control on this page
+               whose text is the parent's rather than the system's, which is why the box carries a
+               character count instead of silently truncating. See `api::send_message` for why the
+               answer reports whether it was actually shown. -->
+          <section class="card bg-base-100 shadow">
+            <div class="card-body">
+              <h2 class="card-title text-base" x-text="t('saySomething')"></h2>
+              <p class="text-sm opacity-70" x-text="t('saySomethingHint')"></p>
+              <textarea class="textarea w-full" rows="2" maxlength="500"
+                        x-model="messageText" :aria-label="t('saySomething')"
+                        :placeholder="t('saySomethingPlaceholder')"></textarea>
+              <div class="flex flex-wrap items-center gap-3">
+                <button class="btn btn-primary btn-sm" @click="sendMessage()"
+                        :disabled="sendingMessage || !messageText">
+                  <span x-show="sendingMessage" class="loading loading-spinner loading-xs"></span>
+                  <span x-text="t('send')"></span>
+                </button>
+                <span class="text-xs opacity-70" x-text="messageLeft()"></span>
+                <!-- Whether it reached his screen, which is the difference between being ignored
+                     and nobody being there. Blank until something has been sent. -->
+                <span class="text-xs" :class="messageDelivered ? 'text-success' : 'text-warning'"
+                      x-show="messageDelivered !== null" x-cloak x-text="messageStatus()"></span>
+              </div>
+            </div>
+          </section>
+
+          <!-- Processes -->
+          <section class="card bg-base-100 shadow">
+            <div class="card-body">
+              <div class="flex items-center justify-between">
+                <h2 class="card-title text-base" x-text="t('runningApps')"></h2>
+                <button class="btn btn-ghost btn-sm" @click="loadProcesses()" :disabled="loadingProcs">
+                  <span x-show="loadingProcs" class="loading loading-spinner loading-xs"></span>
+                  <span x-text="t('refresh')"></span>
+                </button>
+              </div>
+              <div class="mt-2 max-h-96 overflow-y-auto">
+                <table class="table table-pin-rows table-sm">
+                  <thead>
+                    <tr><th scope="col" x-text="t('app')"></th><th scope="col" class="text-right" x-text="t('memory')"></th><th scope="col"><span class="sr-only" x-text="t('actions')"></span></th></tr>
+                  </thead>
+                  <tbody>
+                    <template x-for="p in processes" :key="p.pid">
+                      <tr>
+                        <td class="truncate" x-text="p.name"></td>
+                        <td class="text-right whitespace-nowrap" x-text="fmtBytes(p.memory_bytes)"></td>
+                        <td class="text-right">
+                          <button class="btn btn-error btn-xs" @click="askKill(p)" x-text="t('kill')"></button>
+                        </td>
+                      </tr>
+                    </template>
+                    <template x-if="processes.length === 0 && !loadingProcs">
+                      <tr><td colspan="3" class="text-center opacity-70" x-text="t('noProcesses')"></td></tr>
+                    </template>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </section>
+
+          <!-- Curfew -->
+          <section class="card bg-base-100 shadow md:col-span-2">
+            <div class="card-body">
+              <div class="flex items-center justify-between">
+                <h2 class="card-title text-base" x-text="t('curfew')"></h2>
+                <!-- Visible state beside the switch, not only an `aria-label`. A bare toggle names
+                     itself for a screen reader and leaves a sighted parent guessing, and this is
+                     the control that decides whether a child's PC powers itself off at night. The
+                     rules card's equivalent switch has read "Paused / Enforcing / Nothing set up
+                     yet" all along; the two doing the same job and looking different was the gap. -->
+                <label class="flex items-center gap-2 cursor-pointer">
+                  <span class="text-sm" x-text="curfewStateLabel()"></span>
+                  <input type="checkbox" class="toggle toggle-sm toggle-warning"
+                         x-model="curfew.enabled" :aria-label="t('curfew')" />
+                </label>
+              </div>
+              <p class="text-sm opacity-70" x-text="t('whenThePcIsOn')"></p>
+
+              <!-- Simple single window (shown until you add day-specific schedules) -->
+              <template x-if="!curfew.windows || curfew.windows.length === 0">
+                <div class="mt-2 flex flex-wrap items-end gap-3">
+                  <label class="flex flex-col">
+                    <span class="text-sm mb-1" x-text="t('from')"></span>
+                    <input type="time" x-model="curfew.start" class="input w-28" />
+                  </label>
+                  <label class="flex flex-col">
+                    <span class="text-sm mb-1" x-text="t('until')"></span>
+                    <input type="time" x-model="curfew.end" class="input w-28" />
+                  </label>
+                </div>
+              </template>
+
+              <!-- Per-day schedules (authoritative when present) -->
+              <template x-if="curfew.windows && curfew.windows.length > 0">
+                <div class="mt-2 flex flex-col gap-3">
+                  <template x-for="(w, i) in curfew.windows" :key="i">
+                    <div class="flex flex-wrap items-end gap-2 rounded-lg bg-base-200 p-2">
+                      <!-- Explicit widths on the time fields. daisyUI 5's `.input` is a flex box with
+                           `flex-shrink: 1` and no width of its own, so in this row it collapsed to
+                           roughly 39px of content — enough for "22:00" at 33px and nothing else. The
+                           native picker indicator is a flex item on the same track, so it rendered
+                           on top of the digits. Found by looking at it; `scrollWidth` equals
+                           `clientWidth` here, so nothing measures it as overflowing. -->
+                      <label class="flex flex-col">
+                        <span class="mb-1 text-xs" x-text="t('from')"></span>
+                        <input type="time" x-model="w.start" class="input input-sm w-24" />
+                      </label>
+                      <label class="flex flex-col">
+                        <span class="mb-1 text-xs" x-text="t('until')"></span>
+                        <input type="time" x-model="w.end" class="input input-sm w-24" />
+                      </label>
+                      <div class="flex items-end gap-1">
+                        <!-- `w-6` on the label, not a bigger box on the input. WCAG 2.2 SC 2.5.8
+                             measures the *target* — the area that accepts the click — and a
+                             <label> wrapping an input forwards clicks, so the target here is the
+                             label. Measured before: 17.6 x 32px with a 21.6px centre-to-centre
+                             pitch, which fails the 24px minimum on the horizontal axis and fails
+                             the spacing exception with it. Height already passed. 24px wide plus
+                             the parent's `gap-1` puts the pitch at 28px, so both pass without
+                             making the checkboxes themselves any larger. These are the fiddliest
+                             controls on the page and they are aimed at with a thumb. -->
+                        <template x-for="d in dayOptions" :key="d.key">
+                          <label class="flex w-6 flex-col items-center text-xs">
+                            <span class="opacity-70" x-text="d.short"></span>
+                            <input type="checkbox" class="checkbox checkbox-xs"
+                                   :aria-label="d.full" x-model="w.days[d.key]" />
+                          </label>
+                        </template>
+                      </div>
+                      <button class="btn btn-ghost btn-xs" aria-label="Remove window" @click="removeWindow(i)">✕</button>
+                      <!-- What this window will actually do, beside the window and updating as the
+                           boxes change. Clearing every box means every day, which is the opposite
+                           of what clearing every box looks like it means — so it is said here in
+                           words rather than left to a note further down that never reacts. -->
+                      <p class="w-full text-xs"
+                         :class="windowDaysImplicit(w) ? 'text-warning' : 'opacity-70'"
+                         x-text="windowDayLabel(w)"></p>
+                    </div>
+                  </template>
+                  <p class="text-xs opacity-70" x-text="t('tickingNoDaysMeansThe')"></p>
+                </div>
+              </template>
+
+              <!-- Push tonight's bedtime back, once.
+                   The control that was missing, and the reason approving a screen-time request
+                   after bedtime looked like it worked and did not: the two are independent limits,
+                   and until now only screen time could be granted more. Separate from the bonus
+                   buttons on the Today card on purpose — approving a request should not quietly
+                   move bedtime every time a parent says yes at eleven o'clock.
+                   Shown only while curfew is on, since with it off there is nothing to extend.
+                   `btn-outline`, matching the bonus row it mirrors: this grants something, but it
+                   is not the card's primary action — Save is. -->
+              <div class="mt-3 flex flex-wrap items-center gap-2" x-show="curfew.enabled" x-cloak>
+                <span class="text-sm" x-text="t('laterBedtimeTonight')"></span>
+                <button class="btn btn-outline btn-sm" @click="extendCurfew(15)" :disabled="extendingCurfew">+15</button>
+                <button class="btn btn-outline btn-sm" @click="extendCurfew(30)" :disabled="extendingCurfew">+30</button>
+                <button class="btn btn-outline btn-sm" @click="extendCurfew(60)" :disabled="extendingCurfew">+60</button>
+                <span class="text-xs opacity-70" x-show="curfewUntil" x-cloak
+                      x-text="curfewUntilLabel()"></span>
+                <!-- The way back, shown only while an extension runs. `btn-ghost` beside the
+                     outlined grants: it takes something away rather than granting it, and it is
+                     not the card's primary action either. It shortens the extension to fifteen
+                     minutes from now rather than ending it this instant, so he still gets the
+                     bedtime warning — see `api::undo_curfew_extension`. -->
+                <button class="btn btn-ghost btn-sm" x-show="curfewUntil" x-cloak
+                        @click="undoCurfewExtension()" :disabled="extendingCurfew"
+                        x-text="t('backToNormalBedtime')"></button>
+              </div>
+
+              <div class="mt-3 flex flex-wrap items-end gap-3">
+                <button class="btn btn-ghost btn-sm" @click="addWindow()" x-text="t('addDaySchedule')"></button>
+                <label class="flex flex-col">
+                  <span class="text-sm mb-1" x-text="t('warningSec')"></span>
+                  <input type="number" min="0" max="600" x-model.number="curfew.warn_secs"
+                         class="input w-28" />
+                </label>
+                <button class="btn btn-primary" @click="saveCurfew()" :disabled="savingCurfew">
+                  <span x-show="savingCurfew" class="loading loading-spinner loading-sm"></span>
+                  Save
+                </button>
+              </div>
+            </div>
+          </section>
+
           <!-- Activity: which apps, and for how long, for one day, week or month.
-               Directly under Today's screen time, because it is the same question asked further
-               back. Every figure, word and class comes from an `act*` method in app.js; the markup
+               The question Today's screen time answers, asked further back. Every figure, word and class comes from an `act*` method in app.js; the markup
                computes nothing, which is what lets `app.test.js` test the card without a browser
                and keeps every expression in the form Alpine's CSP build accepts (O8). -->
           <section class="card bg-base-100 shadow md:col-span-2" aria-labelledby="act-heading">
@@ -813,7 +864,7 @@
                                :title="actHourLabel(x)"></div>
                         </template>
                       </div>
-                      <div class="mt-1 flex justify-between text-xs opacity-60" aria-hidden="true">
+                      <div class="mt-1 flex justify-between text-xs opacity-70" aria-hidden="true">
                         <span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span>
                       </div>
                       <ul class="sr-only">
@@ -862,7 +913,7 @@
                       <span class="h-full min-w-0 flex-1" aria-hidden="true"></span>
                     </template>
                   </div>
-                  <div class="mt-1 flex w-full gap-0.5 text-center text-xs opacity-60" aria-hidden="true">
+                  <div class="mt-1 flex w-full gap-0.5 text-center text-xs opacity-70" aria-hidden="true">
                     <template x-for="d in screentime.days" :key="d.date">
                       <span class="min-w-0 flex-1" x-text="actBarCaption(d)"></span>
                     </template>
@@ -963,7 +1014,7 @@
                       </li>
                     </template>
                   </ul>
-                  <p class="mt-1 text-xs opacity-60" x-text="t('theTitleEachPageGave')"></p>
+                  <p class="mt-1 text-xs opacity-70" x-text="t('theTitleEachPageGave')"></p>
                 </div>
               </template>
 
@@ -987,7 +1038,7 @@
                               <button type="button" class="btn btn-ghost btn-xs w-full justify-start font-normal"
                                       @click="actOpenDay(d.date)" x-text="actDayName(d.date)"></button>
                             </td>
-                            <td :class="d.minutes_used == null ? 'opacity-50' : ''" x-text="actDayFigure(d)"></td>
+                            <td :class="d.minutes_used == null ? 'opacity-70' : ''" x-text="actDayFigure(d)"></td>
                           </tr>
                         </template>
                       </tbody>
@@ -996,10 +1047,10 @@
                 </div>
               </template>
 
-              <p class="mt-3 text-xs opacity-60" x-text="t('actHowToRead')"></p>
+              <p class="mt-3 text-xs opacity-70" x-text="t('actHowToRead')"></p>
               <!-- How far back this install can see at all. Rotation deletes the oldest days with no
                    notice, so this is the only way a parent learns the horizon (O67). -->
-              <p class="mt-1 text-xs opacity-60" x-show="stHistoryLabel()" x-cloak>
+              <p class="mt-1 text-xs opacity-70" x-show="stHistoryLabel()" x-cloak>
                 <span x-text="t('historyFrom')"></span>
                 <span class="font-semibold" x-text="stHistoryLabel()"></span>
               </p>
@@ -1073,9 +1124,12 @@
                       </label>
                     </template>
                   </div>
-                  <p class="text-xs opacity-60 mt-1" x-text="t('n0NoLimitThatDay')"></p>
+                  <p class="text-xs opacity-70 mt-1" x-text="t('n0NoLimitThatDay')"></p>
                 </div>
               </template>
+
+              <!-- How a name matches, once, above the two lists that are written in it. -->
+              <p class="mt-3 text-xs opacity-70" x-text="t('appNamesHint')"></p>
 
               <!-- Blocked apps -->
               <div class="mt-3">
@@ -1089,11 +1143,10 @@
                                @change="previewName(rules.blocklist[i])" class="input input-sm w-64" />
                         <button class="btn btn-ghost btn-xs" aria-label="Remove app" @click="rules.blocklist.splice(i, 1)">✕</button>
                       </div>
-                      <p class="text-xs opacity-60" x-text="nameMatchText(rules.blocklist[i])"></p>
+                      <p class="text-xs opacity-70" x-text="nameMatchText(rules.blocklist[i])"></p>
                     </div>
                   </template>
                   <button class="btn btn-ghost btn-sm w-fit" @click="rules.blocklist.push('')" x-text="t('addApp')"></button>
-                  <p class="text-xs opacity-60 mt-1" x-text="t('appNamesHint')"></p>
                 </div>
               </div>
 
@@ -1111,12 +1164,11 @@
                                aria-label="Daily limit in minutes" class="input input-sm w-24" />
                         <button class="btn btn-ghost btn-xs" aria-label="Remove limit" @click="appLimitRows.splice(i, 1)">✕</button>
                       </div>
-                      <p class="text-xs opacity-60" x-text="nameMatchText(row.name)"></p>
+                      <p class="text-xs opacity-70" x-text="nameMatchText(row.name)"></p>
                     </div>
                   </template>
                   <button class="btn btn-ghost btn-sm w-fit"
                           @click="appLimitRows.push({ name: '', mins: 60 })" x-text="t('addLimit')"></button>
-                  <p class="text-xs opacity-60 mt-1" x-text="t('appNamesHint')"></p>
                 </div>
               </div>
 
@@ -1143,12 +1195,12 @@
                                :aria-label="t('alsoCountContaining')" @focus="previewWords(g)" @change="previewWords(g)"
                                class="input input-sm w-64" />
                       </div>
-                      <p class="text-xs opacity-60" x-text="wordPreviewText(g)"></p>
+                      <p class="text-xs opacity-70" x-text="wordPreviewText(g)"></p>
                     </div>
                   </template>
                   <button class="btn btn-ghost btn-sm w-fit"
                           @click="groupRows.push({ name: '', appsText: '', wordsText: '', limit_mins: 90, preview: null })" x-text="t('addGroup')"></button>
-                  <p class="text-xs opacity-60 mt-1" x-text="t('groupWordsHint')"></p>
+                  <p class="text-xs opacity-70 mt-1" x-text="t('groupWordsHint')"></p>
                 </div>
               </div>
 
@@ -1164,7 +1216,7 @@
           <!-- Routines (saved rule presets) -->
           <details class="card bg-base-100 shadow md:col-span-2">
             <summary class="flex cursor-pointer items-center gap-2 px-6 py-4">
-              <span class="chev text-xs opacity-60" aria-hidden="true">▶</span>
+              <span class="chev text-xs opacity-70" aria-hidden="true">▶</span>
               <h2 class="card-title text-base" x-text="t('routines')"></h2>
             </summary>
             <div class="card-body pt-0">
@@ -1212,7 +1264,7 @@
                     </label>
                   </template>
                 </div>
-                <p class="w-full text-xs opacity-60"
+                <p class="w-full text-xs opacity-70"
                    x-text="newRoutineWindow.start && newRoutineWindow.end ? windowDayLabel(newRoutineWindow) : 'No times set — this routine stays manual.'"></p>
               </div>
               <div class="mt-2 flex flex-col gap-1" x-show="routines.length > 0">
@@ -1222,21 +1274,21 @@
                     <!-- Which routine is running, decided by the server at one instant, so this
                          badge and the budget on the Today card cannot disagree at 18:00:00. -->
                     <span class="badge badge-success badge-sm" x-show="r.active_now" x-text="t('runningNow')"></span>
-                    <span class="text-xs opacity-60" x-show="r.schedule && r.schedule.length > 0"
+                    <span class="text-xs opacity-70" x-show="r.schedule && r.schedule.length > 0"
                           x-text="routineScheduleLabel(r)"></span>
                     <button class="btn btn-success btn-xs" @click="applyRoutine(r.name)" x-text="t('apply')"></button>
                     <button class="btn btn-ghost btn-xs" @click="deleteRoutine(r.name)" x-text="t('delete')"></button>
                   </div>
                 </template>
               </div>
-              <p class="text-sm opacity-50" x-show="routines.length === 0 && !loadingRoutines" x-text="t('noSavedRoutines')"></p>
+              <p class="text-sm opacity-70" x-show="routines.length === 0 && !loadingRoutines" x-text="t('noSavedRoutines')"></p>
             </div>
           </details>
 
           <!-- Signed-in devices (O77): see which devices hold a session, and end one of them -->
           <details class="card bg-base-100 shadow md:col-span-2" @toggle="loadSessionsOnce()">
             <summary class="flex cursor-pointer items-center gap-2 px-6 py-4">
-              <span class="chev text-xs opacity-60" aria-hidden="true">&#9654;</span>
+              <span class="chev text-xs opacity-70" aria-hidden="true">&#9654;</span>
               <h2 class="card-title text-base" x-text="t('signedInDevices')"></h2>
             </summary>
             <div class="card-body pt-0">
@@ -1255,14 +1307,14 @@
                         <span class="truncate font-medium" x-text="deviceLabel(row.user_agent)"></span>
                         <span class="badge badge-sm" x-show="row.current" x-text="t('thisDevice')"></span>
                       </div>
-                      <div class="text-xs opacity-60" x-text="scopeLabel(row.scope)"></div>
+                      <div class="text-xs opacity-70" x-text="scopeLabel(row.scope)"></div>
                       <!-- The raw string the device sent. Shown because `deviceLabel` is an
                            acknowledged guess and revoking the wrong device is the cost of a wrong
                            one; `x-text` escapes, which matters because this is attacker-influenced
                            text arriving in a request header. -->
-                      <div class="truncate text-xs opacity-40" x-text="row.user_agent"></div>
+                      <div class="truncate text-xs opacity-70" x-text="row.user_agent"></div>
                     </div>
-                    <div class="hidden text-right text-xs opacity-60 sm:block">
+                    <div class="hidden text-right text-xs opacity-70 sm:block">
                       <div>First seen <span x-text="fmtWhen(row.first_seen)"></span></div>
                       <div>Active <span x-text="fmtWhen(row.last_seen)"></span></div>
                     </div>
@@ -1270,14 +1322,14 @@
                   </div>
                 </template>
               </div>
-              <p class="text-sm opacity-50" x-show="sessions.length === 0 && !loadingSessions" x-text="t('noSignedInDevicesTo')"></p>
+              <p class="text-sm opacity-70" x-show="sessions.length === 0 && !loadingSessions" x-text="t('noSignedInDevicesTo')"></p>
             </div>
           </details>
 
           <!-- Integrations (earned-time providers), joined with the credentials paired to them (F6) -->
           <details class="card bg-base-100 shadow md:col-span-2" @toggle="loadSessionsOnce()">
             <summary class="flex cursor-pointer items-center gap-2 px-6 py-4">
-              <span class="chev text-xs opacity-60" aria-hidden="true">▶</span>
+              <span class="chev text-xs opacity-70" aria-hidden="true">▶</span>
               <h2 class="card-title text-base" x-text="t('integrations')"></h2>
             </summary>
             <div class="card-body pt-0">
@@ -1299,13 +1351,13 @@
                         <!-- Which devices hold a credential for this integration. Empty string while
                              the device list has not been fetched, so an unopened card says nothing
                              rather than guessing "not paired". -->
-                        <div class="text-xs opacity-60" x-text="pairingSummary(row.name)"
+                        <div class="text-xs opacity-70" x-text="pairingSummary(row.name)"
                              x-show="pairingSummary(row.name)"></div>
                       </div>
                       <input type="number" min="1" max="240" class="input input-sm w-20"
                              x-model.number="row.minutes" :aria-label="row.name"
                              @change="saveProvider(row)" />
-                      <span class="text-sm opacity-60" x-text="t('min')"></span>
+                      <span class="text-sm opacity-70" x-text="t('min')"></span>
                       <button class="btn btn-ghost btn-xs" @click="startPairing(row.name)" x-text="t('pair')"></button>
                       <button class="btn btn-ghost btn-xs" @click="removeProvider(row.name)" x-text="t('remove')"></button>
                     </div>
@@ -1317,15 +1369,15 @@
                          than an `x-show` toggle for the same reason the cards on this page use it —
                          the disclosure semantics and the keyboard behaviour come from the element. -->
                     <details class="ml-9">
-                      <summary class="cursor-pointer py-1 text-xs opacity-60" x-text="t('rewardRules')"></summary>
+                      <summary class="cursor-pointer py-1 text-xs opacity-70" x-text="t('rewardRules')"></summary>
                       <div class="mb-2 flex flex-col gap-2 pl-2">
                         <div class="flex flex-wrap items-center gap-2">
                           <span class="text-sm" x-text="t('mostPerDay')"></span>
                           <input type="number" min="1" max="240" class="input input-sm w-20"
                                  x-model="row.cap" :aria-label="t('mostPerDay')"
                                  @change="saveProvider(row)" />
-                          <span class="text-sm opacity-60" x-text="t('min')"></span>
-                          <span class="text-xs opacity-60" x-text="t('blankMeansNoMaximum')"></span>
+                          <span class="text-sm opacity-70" x-text="t('min')"></span>
+                          <span class="text-xs opacity-70" x-text="t('blankMeansNoMaximum')"></span>
                         </div>
 
                         <span class="text-sm" x-text="t('rewardTiers')"></span>
@@ -1334,22 +1386,22 @@
                             <input type="number" min="0" max="1000" class="input input-sm w-16"
                                    x-model.number="tier.questions" :aria-label="t('questionsShort')"
                                    @change="saveProvider(row)" />
-                            <span class="text-xs opacity-60" x-text="t('questionsOrShort')"></span>
+                            <span class="text-xs opacity-70" x-text="t('questionsOrShort')"></span>
                             <input type="number" min="0" max="1440" class="input input-sm w-16"
                                    x-model.number="tier.minutesPractised" :aria-label="t('minutesPractisedShort')"
                                    @change="saveProvider(row)" />
-                            <span class="text-xs opacity-60" x-text="t('minutesPractisedEarns')"></span>
+                            <span class="text-xs opacity-70" x-text="t('minutesPractisedEarns')"></span>
                             <input type="number" min="1" max="240" class="input input-sm w-16"
                                    x-model.number="tier.rewardMins" :aria-label="t('rewardMinutesShort')"
                                    @change="saveProvider(row)" />
-                            <span class="text-xs opacity-60" x-text="t('min')"></span>
+                            <span class="text-xs opacity-70" x-text="t('min')"></span>
                             <button class="btn btn-ghost btn-xs" :aria-label="t('removeTier')"
                                     @click="removeTier(row, ti)">&#10005;</button>
                           </div>
                         </template>
                         <button class="btn btn-ghost btn-xs w-fit" x-show="row.tiers.length < 4"
                                 @click="addTier(row)" x-text="t('addTier')"></button>
-                        <p class="text-xs opacity-60" x-text="t('eitherConditionMeetsATier')"></p>
+                        <p class="text-xs opacity-70" x-text="t('eitherConditionMeetsATier')"></p>
                         <!-- The practice gate: a CEILING this integration puts on the day until
                              the child has done the work, never a replacement for the parent's own
                              limit. Off by default, because most households want a reward and no
@@ -1358,32 +1410,32 @@
                         <label class="flex cursor-pointer items-start gap-2">
                           <input type="checkbox" class="checkbox checkbox-sm mt-0.5"
                                  x-model="row.gateOn" @change="saveProvider(row)" />
-                          <span class="text-xs opacity-60" x-text="t('gateCapHisDay')"></span>
+                          <span class="text-xs opacity-70" x-text="t('gateCapHisDay')"></span>
                         </label>
                         <div class="flex flex-wrap items-center gap-2 pl-6" x-show="row.gateOn">
                           <span class="text-sm" x-text="t('gateAllowance')"></span>
                           <input type="number" min="1" max="1440" class="input input-sm w-20"
                                  x-model.number="row.gateAllowance" :aria-label="t('gateAllowance')"
                                  @change="saveProvider(row)" />
-                          <span class="text-sm opacity-60" x-text="t('min')"></span>
+                          <span class="text-sm opacity-70" x-text="t('min')"></span>
                         </div>
                         <div class="flex flex-wrap items-center gap-2 pl-6" x-show="row.gateOn">
                           <span class="text-sm" x-text="t('gateBarPrefix')"></span>
                           <input type="number" min="0" max="1000" class="input input-sm w-16"
                                  x-model.number="row.gateQuestions" :aria-label="t('questionsShort')"
                                  @change="saveProvider(row)" />
-                          <span class="text-xs opacity-60" x-text="t('questionsOrShort')"></span>
+                          <span class="text-xs opacity-70" x-text="t('questionsOrShort')"></span>
                           <input type="number" min="0" max="1440" class="input input-sm w-16"
                                  x-model.number="row.gateMinutes" :aria-label="t('minutesPractisedShort')"
                                  @change="saveProvider(row)" />
-                          <span class="text-xs opacity-60" x-text="t('min')"></span>
+                          <span class="text-xs opacity-70" x-text="t('min')"></span>
                         </div>
                         <p class="text-xs text-warning pl-6" x-show="row.gateOn && !row.gateQuestions && !row.gateMinutes"
                            x-text="t('gateNoBar')"></p>
 
                         <!-- The two days those numbers actually produce, which neither of them
                              names. See `gateTotals`. -->
-                        <p class="text-xs opacity-60" x-text="gateTotals(row)" x-show="gateTotals(row)"></p>
+                        <p class="text-xs opacity-70" x-text="gateTotals(row)" x-show="gateTotals(row)"></p>
                         <!-- And what those days depend on when nothing on this PC checks: an outage
                              holds him at the allowance instead of lifting it. See `gateUnchecked`. -->
                         <p class="text-xs text-warning" x-text="gateUnchecked(row)" x-show="gateUnchecked(row)"></p>
@@ -1395,7 +1447,7 @@
                         <label class="flex cursor-pointer items-start gap-2">
                           <input type="checkbox" class="checkbox checkbox-sm mt-0.5"
                                  x-model="row.remindEveryCheck" @change="saveProvider(row)" />
-                          <span class="text-xs opacity-60" x-text="t('remindEveryCheck')"></span>
+                          <span class="text-xs opacity-70" x-text="t('remindEveryCheck')"></span>
                         </label>
                       </div>
                     </details>
@@ -1407,9 +1459,9 @@
                          outbound request". The line underneath is what a parent has instead of
                          inferring a broken link from a quiet child. -->
                     <details class="ml-9">
-                      <summary class="cursor-pointer py-1 text-xs opacity-60" x-text="t('checkFromThisPc')"></summary>
+                      <summary class="cursor-pointer py-1 text-xs opacity-70" x-text="t('checkFromThisPc')"></summary>
                       <div class="mb-2 flex flex-col gap-2 pl-2">
-                        <p class="text-xs opacity-60" x-text="t('probeExplained')"></p>
+                        <p class="text-xs opacity-70" x-text="t('probeExplained')"></p>
                         <div class="flex flex-wrap items-center gap-2">
                           <input type="text" maxlength="64" class="input input-sm w-56" placeholder="studygo-probe.exe"
                                  x-model="row.probeExe" :aria-label="t('probeProgram')"
@@ -1418,7 +1470,7 @@
                           <input type="number" min="5" max="240" class="input input-sm w-20"
                                  x-model.number="row.probeEvery" :aria-label="t('probeEvery')"
                                  @change="saveProvider(row)" />
-                          <span class="text-sm opacity-60" x-text="t('min')"></span>
+                          <span class="text-sm opacity-70" x-text="t('min')"></span>
                         </div>
                         <!-- How long he gets before the first check of the day. Zero is the
                              default and means "ask straight away", which is what every install
@@ -1431,10 +1483,10 @@
                           <input type="number" min="0" max="240" class="input input-sm w-20"
                                  x-model.number="row.probeSettle" :aria-label="t('probeFirstCheckAfter')"
                                  @change="saveProvider(row)" />
-                          <span class="text-sm opacity-60" x-text="t('min')"></span>
+                          <span class="text-sm opacity-70" x-text="t('min')"></span>
                         </div>
-                        <p class="text-xs opacity-60" x-text="t('probeFirstCheckAfterHint')"></p>
-                        <p class="text-xs opacity-60" x-text="probeSummary(row)" x-show="probeSummary(row)"></p>
+                        <p class="text-xs opacity-70" x-text="t('probeFirstCheckAfterHint')"></p>
+                        <p class="text-xs opacity-70" x-text="probeSummary(row)" x-show="probeSummary(row)"></p>
                       </div>
                     </details>
                   </div>
@@ -1476,67 +1528,20 @@
                          this page has no markup sinks. See `qrDataUri`. -->
                     <img class="mt-2 h-48 w-48 rounded bg-white p-1" alt="Pairing QR code"
                          :src="qrDataUri(pairResult && pairResult.qr_svg)" x-show="pairResult && pairResult.qr_svg" />
-                    <p class="mt-2 text-xs opacity-60" x-text="t('orTypeThisAddressInto')"></p>
+                    <p class="mt-2 text-xs opacity-70" x-text="t('orTypeThisAddressInto')"></p>
                     <p class="break-all font-mono text-xs" x-text="pairResult && pairResult.url"></p>
                     <button class="btn btn-ghost btn-sm mt-2" @click="cancelPairing()" x-text="t('done')"></button>
                   </div>
                 </div>
               </div>
-              <p class="text-sm opacity-50" x-show="providerRows.length === 0 && !loadingProviders" x-text="t('noIntegrationsInstalledYet')"></p>
+              <p class="text-sm opacity-70" x-show="providerRows.length === 0 && !loadingProviders" x-text="t('noIntegrationsInstalledYet')"></p>
             </div>
           </details>
-
-          <!-- More-time requests -->
-          <section class="card bg-base-100 shadow md:col-span-2" x-show="showRequests()">
-            <div class="card-body">
-              <div class="flex items-center justify-between">
-                <!-- The heading, not the table, is the live region: a request arriving mid-session
-                     should announce "More-time requests 2", not re-read every row. The child is
-                     waiting on this one — it is the panel where a missed update has a person
-                     behind it. -->
-                <h2 class="card-title text-base" aria-live="polite" aria-atomic="true">
-                  More-time requests
-                  <span class="badge badge-primary" x-text="requestBadgeCount()"></span>
-                </h2>
-                <button class="btn btn-ghost btn-sm" @click="loadTimeRequests()" x-text="t('refresh')"></button>
-              </div>
-              <!-- The card is on screen and the answer is unknown, which is the state that used to
-                   render as nothing at all. Say so plainly: a child may be waiting behind it. -->
-              <template x-if="timeRequests === null">
-                <p class="mt-2 text-sm opacity-70" x-text="t('couldnTReachTheService')"></p>
-              </template>
-
-              <div class="mt-2 max-h-72 overflow-y-auto" x-show="timeRequests !== null">
-                <table class="table table-pin-rows table-sm">
-                  <thead>
-                    <tr><th scope="col" x-text="t('time')"></th><th scope="col" x-text="t('minutes')"></th><th scope="col" x-text="t('reason')"></th><th scope="col"><span class="sr-only" x-text="t('actions')"></span></th></tr>
-                  </thead>
-                  <tbody>
-                    <template x-for="r in timeRequestRows" :key="r.id">
-                      <tr>
-                        <td class="whitespace-nowrap" x-text="fmtTime(r.ts)"></td>
-                        <td x-text="r.minutes"></td>
-                        <td class="truncate" x-text="r.reason || '—'"></td>
-                        <td class="text-right whitespace-nowrap">
-                          <button class="btn btn-success btn-xs" @click="resolveTimeRequest(r.id, 'approve')" x-text="t('approve')"></button>
-                          <button class="btn btn-error btn-xs" @click="resolveTimeRequest(r.id, 'deny')" x-text="t('deny')"></button>
-                        </td>
-                      </tr>
-                    </template>
-                  </tbody>
-                </table>
-              </div>
-              <!-- Approving adds to the whole PC's day, never to one app's limit, so a request sent
-                   from an app's warning and approved still leaves that app closing at its limit.
-                   Said here, where the parent decides, with the raise that does give one app more. -->
-              <p class="mt-2 text-sm opacity-70" x-show="timeRequests !== null" x-text="t('approveAddsPcTime')"></p>
-            </div>
-          </section>
 
           <!-- Time codes -->
           <details class="card bg-base-100 shadow md:col-span-2">
             <summary class="flex cursor-pointer items-center gap-2 px-6 py-4">
-              <span class="chev text-xs opacity-60" aria-hidden="true">▶</span>
+              <span class="chev text-xs opacity-70" aria-hidden="true">▶</span>
               <h2 class="card-title text-base" x-text="t('timeCodes')"></h2>
             </summary>
             <div class="card-body pt-0">
@@ -1585,14 +1590,14 @@
                   </tbody>
                 </table>
               </div>
-              <p class="text-sm opacity-50" x-show="codes.length === 0 && !loadingCodes" x-text="t('noActiveCodes')"></p>
+              <p class="text-sm opacity-70" x-show="codes.length === 0 && !loadingCodes" x-text="t('noActiveCodes')"></p>
             </div>
           </details>
 
           <!-- Recent access -->
           <details class="card bg-base-100 shadow md:col-span-2">
             <summary class="flex cursor-pointer items-center gap-2 px-6 py-4">
-              <span class="chev text-xs opacity-60" aria-hidden="true">▶</span>
+              <span class="chev text-xs opacity-70" aria-hidden="true">▶</span>
               <h2 class="card-title text-base" x-text="t('recentAccess')"></h2>
             </summary>
             <div class="card-body pt-0">
@@ -1617,7 +1622,7 @@
                       </tr>
                     </template>
                     <template x-if="audit.length === 0 && !loadingAudit">
-                      <tr><td colspan="3" class="text-center opacity-50" x-text="t('noEventsYet')"></td></tr>
+                      <tr><td colspan="3" class="text-center opacity-70" x-text="t('noEventsYet')"></td></tr>
                     </template>
                   </tbody>
                 </table>
@@ -1628,7 +1633,7 @@
           <!-- Usage history -->
           <details class="card bg-base-100 shadow md:col-span-2">
             <summary class="flex cursor-pointer items-center gap-2 px-6 py-4">
-              <span class="chev text-xs opacity-60" aria-hidden="true">▶</span>
+              <span class="chev text-xs opacity-70" aria-hidden="true">▶</span>
               <h2 class="card-title text-base" x-text="t('usageHistory')"></h2>
             </summary>
             <div class="card-body pt-0">
@@ -1653,7 +1658,7 @@
                       </tr>
                     </template>
                     <template x-if="usage.length === 0 && !loadingUsage">
-                      <tr><td colspan="3" class="text-center opacity-50" x-text="t('noEventsYet')"></td></tr>
+                      <tr><td colspan="3" class="text-center opacity-70" x-text="t('noEventsYet')"></td></tr>
                     </template>
                   </tbody>
                 </table>
@@ -1664,7 +1669,7 @@
           <!-- Trusted clock -->
           <details class="card bg-base-100 shadow md:col-span-2">
             <summary class="flex cursor-pointer items-center gap-2 px-6 py-4">
-              <span class="chev text-xs opacity-60" aria-hidden="true">▶</span>
+              <span class="chev text-xs opacity-70" aria-hidden="true">▶</span>
               <h2 class="card-title text-base" x-text="t('trustedClock')"></h2>
             </summary>
             <div class="card-body pt-0">
@@ -1683,7 +1688,7 @@
           <!-- The child's language -->
           <details class="card bg-base-100 shadow md:col-span-2">
             <summary class="flex cursor-pointer items-center gap-2 px-6 py-4">
-              <span class="chev text-xs opacity-60" aria-hidden="true">▶</span>
+              <span class="chev text-xs opacity-70" aria-hidden="true">▶</span>
               <h2 class="card-title text-base" x-text="t('theChildSLanguage')"></h2>
             </summary>
             <div class="card-body pt-0">
@@ -1699,7 +1704,7 @@
                           @click="setChildLanguage(l.key)" x-text="l.label"></button>
                 </template>
               </div>
-              <p class="mt-2 text-xs opacity-60" x-show="childLanguage === null" x-text="t('couldnTReadTheCurrent')"></p>
+              <p class="mt-2 text-xs opacity-70" x-show="childLanguage === null" x-text="t('couldnTReadTheCurrent')"></p>
             </div>
           </details>
 
@@ -1711,7 +1716,7 @@
                meant re-entering every window, limit, group and routine by hand. -->
           <details class="card bg-base-100 shadow md:col-span-2">
             <summary class="flex cursor-pointer items-center gap-2 px-6 py-4">
-              <span class="chev text-xs opacity-60" aria-hidden="true">▶</span>
+              <span class="chev text-xs opacity-70" aria-hidden="true">▶</span>
               <h2 class="card-title text-base" x-text="t('settingsBackup')"></h2>
             </summary>
             <div class="card-body pt-0">
@@ -1741,7 +1746,7 @@
           <!-- Change password -->
           <details class="card bg-base-100 shadow md:col-span-2">
             <summary class="flex cursor-pointer items-center gap-2 px-6 py-4">
-              <span class="chev text-xs opacity-60" aria-hidden="true">▶</span>
+              <span class="chev text-xs opacity-70" aria-hidden="true">▶</span>
               <h2 id="changePwHeading" class="card-title text-base" x-text="t('changePassword')"></h2>
             </summary>
             <div class="card-body pt-0">
@@ -1782,8 +1787,11 @@
              the house" means, and is promised in the README, on the project page and in
              SECURITY.md. That one host is the only thing `connect-src` admits beyond 'self', and
              a test in src/security.rs fails if a second one is ever added. -->
-        <footer class="mx-auto w-full max-w-5xl px-4 pb-6 text-center text-xs opacity-60
+        <footer class="mx-auto w-full max-w-5xl px-4 pb-6 text-center text-xs
                        xl:max-w-7xl 2xl:max-w-[110rem]">
+          <!-- Each line is faded, never the footer: a fade multiplies into the fades and colours
+               inside it, and the answer to the update check has to stay readable. -->
+          <div class="opacity-70">
           Nestwatch <span x-text="version || '—'"></span> on this PC ·
           <a class="link"
              href="https://github.com/emrecdr/nestwatch/releases/latest"
@@ -1793,6 +1801,7 @@
             <span x-show="checkingUpdate" class="loading loading-spinner loading-xs"></span>
             check for a newer version
           </button>
+          </div>
 
           <template x-if="updateState === 'current'">
             <span class="block pt-1 text-success" x-text="t('thisIsTheLatestRelease')"></span>
@@ -1805,7 +1814,7 @@
             </span>
           </template>
           <template x-if="updateState === 'ahead'">
-            <span class="block pt-1 opacity-75">
+            <span class="block pt-1 opacity-70">
               This PC is running <span x-text="version"></span>, newer than the latest
               release (<span x-text="latestVersion"></span>).
             </span>
@@ -1814,7 +1823,7 @@
             <span class="block pt-1 text-error" x-text="updateError"></span>
           </template>
 
-          <span class="block pt-1 opacity-75">
+          <span class="block pt-1 opacity-70">
             This PC never contacts the internet. The check runs in
             <em x-text="t('this')"></em> browser, on the device you are reading this on, and only when you
             press it.

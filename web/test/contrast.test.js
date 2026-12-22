@@ -27,7 +27,8 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { contrastRatio, hex, luminance, themes } from "./contrast.mjs";
+import { stripHtml, stripJs } from "../scripts/strip-comments.mjs";
+import { contrastRatio, fadedRatio, hex, inks, luminance, themes } from "./contrast.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const asset = (name) => readFileSync(join(here, "..", "..", "assets", name), "utf8");
@@ -53,6 +54,16 @@ test("a colour this module cannot read reports nothing rather than a plausible n
   // Fail-closed: a token written as `#1a1a1a` or `var(--x)` must not silently become black.
   assert.equal(luminance("#1a1a1a"), null);
   assert.equal(contrastRatio("oklch(0% 0 0)", "var(--whatever)"), null);
+});
+
+test("fading a colour is measured the way a browser paints it", () => {
+  const [black, white] = ["oklch(0% 0 0)", "oklch(100% 0 0)"];
+  assert.equal(fadedRatio(black, white, 1).toFixed(2), "21.00", "not faded at all");
+  assert.equal(fadedRatio(black, white, 0).toFixed(2), "1.00", "faded away");
+  // Black at half opacity over white is #808080 to within a rounding step, whose ratio against
+  // white is the published 3.95.
+  assert.equal(fadedRatio(black, white, 127 / 255).toFixed(2), "3.95");
+  assert.equal(fadedRatio("#000", white, 1), null, "unreadable reports nothing");
 });
 
 // ── The policy ─────────────────────────────────────────────────────────────────────────────────
@@ -115,4 +126,113 @@ test("every surface the pages paint meets WCAG AA in both themes", () => {
       `not reach it:\n  ${failures.join("\n  ")}\n\nEither stop using that surface, or override ` +
       `the token in web/src/app.css — and if you override it, say why there, the way the .act-c* colours do.`,
   );
+});
+
+/**
+ * Every piece of text the pages fade or colour, as `{ where, alpha, role }`.
+ *
+ * `alpha` is the product of the `opacity-*` classes on the element and everything around it,
+ * because that is what reaches the screen: two readable steps, one inside the other, are not
+ * readable together. `role` is the nearest `text-<role>`, or null for the page's own text colour.
+ * A `:class` is several candidate lists, one per quoted string, and each is measured in place.
+ */
+function paintedText(name, roles) {
+  const VOID = /^(?:area|base|br|col|hr|img|input|link|meta|source|wbr)$/;
+  const read = (list, parent) => {
+    const fade = list.match(/(?:^|\s)opacity-(\d+)(?=\s|$)/);
+    const tone = list.match(new RegExp(`(?:^|\\s)text-(${roles.join("|")})(?=\\s|$)`));
+    return {
+      styled: Boolean(fade || tone),
+      alpha: parent.alpha * (fade ? Number(fade[1]) / 100 : 1),
+      role: tone ? tone[1] : parent.role,
+    };
+  };
+  const root = { alpha: 1, role: null };
+  const found = [];
+  const keep = (list, parent) => {
+    const got = read(list, parent);
+    if (got.styled) found.push({ where: `${name}: ${list.trim().slice(0, 60)}`, ...got });
+    return got;
+  };
+  if (name.endsWith(".js")) {
+    for (const [, list] of stripJs(asset(name)).text.matchAll(/"([^"\n]*)"/g)) keep(list, root);
+    return found;
+  }
+  const stack = [root];
+  const TAG = /<(\/?)([a-zA-Z][\w-]*)((?:\s+[^\s=>/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'))?)*)\s*(\/?)>/g;
+  for (const [, close, tag, attrs, selfClosed] of stripHtml(asset(name)).text.matchAll(TAG)) {
+    if (close) {
+      stack.pop();
+      continue;
+    }
+    const parent = stack.at(-1);
+    const here_ = keep(attrs.match(/\sclass="([^"]*)"/)?.[1] ?? "", parent);
+    for (const [, list] of (attrs.match(/\s:class="([^"]*)"/)?.[1] ?? "").matchAll(/'([^']*)'/g)) {
+      keep(list, here_);
+    }
+    if (!selfClosed && !VOID.test(tag.toLowerCase())) stack.push(here_);
+  }
+  // A tag the pattern misread would leave the stack unbalanced and every later product wrong.
+  assert.equal(stack.length, 1, `${name}: the markup reader lost its place`);
+  return found;
+}
+
+test("faded and coloured text meets WCAG AA in both themes", () => {
+  const css = asset("app.css");
+  const blocks = themes(css);
+  const ink = inks(css);
+  const roles = Object.keys(blocks[0].colors).filter((k) => blocks[0].colors[`${k}-content`]);
+  const text = ["index.html", "ask.html", "app.js", "ask.js"].flatMap((f) => paintedText(f, roles));
+  assert.ok(text.some((t) => t.role) && text.some((t) => t.alpha < 1), "the scan found nothing");
+
+  const failures = new Set();
+  for (const { colors } of blocks) {
+    const theme = luminance(colors["base-100"]) < 0.5 ? "dark" : "light";
+    // The two tiers these pages put text on: a card, and the page around the cards.
+    for (const tier of ["base-100", "base-200"]) {
+      for (const { where, alpha, role } of text) {
+        const fg = role ? (ink[theme][role] ?? colors[role]) : colors["base-content"];
+        const ratio = fadedRatio(fg, colors[tier], alpha);
+        assert.ok(ratio !== null, `${where} could not be measured`);
+        if (ratio < 4.5) failures.add(`${ratio.toFixed(2)}:1 in ${theme} on ${tier}: ${where}`);
+      }
+    }
+  }
+  assert.deepEqual([...failures], [], "WCAG AA asks 4.5:1 for normal text");
+});
+
+test("the text classes paint the ink the test above measured", () => {
+  const css = asset("app.css");
+  for (const role of Object.keys(inks(css).light)) {
+    const rules = [...css.matchAll(new RegExp(`\\.text-${role}\\{color:([^}]*)\\}`, "g"))];
+    assert.equal(rules.at(-1)?.[1], `var(--ink-${role})`, `.text-${role} ignores its ink`);
+  }
+  assert.ok(Object.keys(inks(css).light).length > 0, "no ink is defined at all");
+});
+
+// daisyUI fades two things by itself, a table's headings and a control's label, with a colour mix
+// rather than an `opacity-*` class, so the scan above cannot see them.
+test("the text daisyUI fades by itself meets WCAG AA in both themes", () => {
+  const css = asset("app.css");
+  const faded = new Map();
+  const RULE =
+    /([^{}]+)\{color:color-mix\(in oklab,\s*(?:currentcolor|var\(--color-base-content\)) (\d+)%,\s*(?:transparent|#0000)\)\}/gi;
+  // The stylesheet also carries components nobody uses, named by an ordinary word in a string.
+  const markup = ["index.html", "ask.html"].map((f) => stripHtml(asset(f)).text).join("\n");
+  const worn = new Set([...markup.matchAll(/\sclass="([^"]*)"/g)].flatMap((m) => m[1].split(/\s+/)));
+  // The last rule for a selector is the one that paints.
+  for (const [, selector, percent] of css.matchAll(RULE)) {
+    if (/disabled/.test(selector)) continue; // WCAG 1.4.3 leaves out an inactive control
+    const component = selector.match(/^\.([a-z-]+)/)?.[1];
+    if (!component || worn.has(component)) faded.set(selector, Number(percent) / 100);
+  }
+  for (const wanted of [".label", ".table", "::placeholder"]) {
+    assert.ok([...faded.keys()].some((k) => k.startsWith(wanted)), `${wanted} was not read`);
+  }
+  for (const { colors } of themes(css)) {
+    for (const [selector, alpha] of faded) {
+      const ratio = fadedRatio(colors["base-content"], colors["base-100"], alpha);
+      assert.ok(ratio >= 4.5, `${selector} is ${ratio.toFixed(2)}:1 on ${hex(colors["base-100"])}`);
+    }
+  }
 });
