@@ -14,9 +14,9 @@
 
 /// Remaining-time thresholds (minutes) at which the child gets a heads-up.
 ///
-/// **Descending** — [`Countdown::observe`] walks this in reverse to announce the most urgent
-/// threshold a tick crossed. Fixed rather than configurable: a first-time parent has enough to
-/// decide already, and 15/5/1 is easy to change here if it turns out wrong in practice.
+/// **Descending**, so the first is the furthest out ([`LOOKAHEAD_MINS`]). Fixed rather than
+/// configurable: a first-time parent has enough to decide already, and 15/5/1 is easy to change
+/// here if it turns out wrong in practice.
 ///
 /// **Caller constraint:** whoever feeds a countdown must observe *more often than the smallest
 /// gap between thresholds* — one minute, as written. A slower loop steps over a threshold without
@@ -39,10 +39,10 @@ pub struct Countdown {
 }
 
 impl Countdown {
-    /// Feed this tick's minutes remaining; returns the threshold to announce, if this tick
-    /// crossed one going **down**.
+    /// Feed this tick's minutes remaining; returns the minutes to announce, if this tick crossed a
+    /// threshold going **down**.
     ///
-    /// The single rule — announce `t` when `previous > t >= remaining` — is what makes every
+    /// The single rule — speak when `previous > t >= remaining` for some `t` — is what makes every
     /// awkward case fall out for free, with no per-threshold bookkeeping to get wrong:
     ///
     /// * **First observation primes silently.** With no previous value there is no crossing, so
@@ -53,20 +53,19 @@ impl Countdown {
     /// * **Granting time re-arms it.** Remaining rises, which is not a crossing; the next descent
     ///   through 15 announces again. No "episode" concept and nothing to reset.
     /// * **Idle ticks are silent.** A locked screen accrues nothing, so remaining doesn't move.
-    /// * **One message per tick.** Reverse (ascending) order picks the *most urgent* threshold
-    ///   crossed, so a tick that jumps 20 → 3 announces 5 rather than firing three popups or
-    ///   announcing the stalest one.
+    /// * **One message per tick.** A tick that jumps 20 → 3 passes two thresholds and announces
+    ///   once.
     ///
-    /// The announced value is the threshold, not `remaining`. Normally they're equal; they differ
-    /// only when a tick skips past a threshold (a long stall, or a parent shrinking the budget
-    /// below where the child already is), where the message can overstate by a couple of minutes
-    /// once before the enforcer's own at-zero warning takes over.
+    /// The announced value is `remaining`, not the threshold. Normally they are equal; they differ
+    /// when a tick skips past a threshold, because a routine or an edit lowered a limit to just
+    /// above what is already used. It used to be the threshold, which told a child with 6 minutes
+    /// left that there were 15. Under a minute is said as 1, never 0.
     pub fn observe(&mut self, remaining: u32) -> Option<u32> {
         let previous = self.last.replace(remaining)?;
         WARN_AT_MINS
             .into_iter()
-            .rev()
-            .find(|&t| previous > t && remaining <= t)
+            .any(|t| previous > t && remaining <= t)
+            .then(|| remaining.max(1))
     }
 
     /// Feed a reading for a **future** event, where `None` means "further off than
@@ -158,15 +157,13 @@ mod tests {
         );
     }
 
-    /// A tick that skips several thresholds at once announces the most urgent one, not the
-    /// stalest — and only one message, so the child never gets a burst of popups.
+    /// A tick that skips thresholds, as when a routine or an edit lowers a limit, gives one message
+    /// with the minutes there are: never the threshold it passed, which would promise more. Under
+    /// a minute is said as one.
     #[test]
-    fn a_jump_past_several_thresholds_announces_only_the_most_urgent() {
-        assert_eq!(
-            run(&[20, 3]),
-            vec![5],
-            "3 minutes left is not a 15-minute warning"
-        );
+    fn a_jump_past_thresholds_announces_once_with_the_minutes_left() {
+        assert_eq!(run(&[36, 6]), vec![6], "6 minutes left is not 15");
+        assert_eq!(run(&[20, 3]), vec![3]);
         assert_eq!(run(&[20, 0]), vec![1]);
     }
 
@@ -231,10 +228,5 @@ mod tests {
     #[test]
     fn lookahead_covers_every_threshold() {
         assert_eq!(LOOKAHEAD_MINS, *WARN_AT_MINS.iter().max().unwrap());
-        assert!(
-            WARN_AT_MINS.windows(2).all(|w| w[0] > w[1]),
-            "WARN_AT_MINS must stay strictly descending — `observe` reverses it to find the \
-             most urgent crossing"
-        );
     }
 }

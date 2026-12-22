@@ -21,7 +21,9 @@ and wrap up, with nothing harder to manage for the parent.
 - Each threshold once on the way down, the same rules as the PC countdown (`Countdown::observe`):
   - the first reading after a restart primes silently;
   - a limit shorter than a threshold never announces it;
-  - more time re-arms the warnings.
+  - more time re-arms the warnings;
+  - a limit lowered past a threshold announces the minutes there are, not the threshold. (Changed on
+    2026-12-22, for the PC's time and bedtime too: it said 15 with 6 left.)
 - In English, Dutch and Turkish, like every other child-facing message.
 - Recorded in the usage history, like `budget_countdown`.
 

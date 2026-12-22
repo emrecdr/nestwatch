@@ -38,8 +38,11 @@ use nestwatch::usage::UsageLog;
 mod common;
 use common::{ScratchDir, test_config, wait_for};
 
-/// An hour and forty minutes used, so a limit of 120 leaves twenty: above every threshold.
-const USED_MINS: u64 = 100;
+/// An hour and forty minutes used, so a limit of 120 leaves over nineteen: above every threshold.
+///
+/// And half a minute more. The minutes left are rounded down and a warning says them, so with none
+/// to spare the first second the loop charges would turn a 14 into a 13.
+const USED_SECS: u64 = 100 * 60 + 30;
 
 /// The `event` rows the loop wrote, oldest first.
 fn events(log: &std::path::Path, event: &str) -> Vec<serde_json::Value> {
@@ -58,7 +61,7 @@ async fn an_afternoon_warns_three_times_in_order_shuts_down_once_and_re_arms_aft
     // SAFETY: single-threaded test entry, before any data-dir access; own test binary.
     unsafe { std::env::set_var("NESTWATCH_DATA_DIR", tmp.path()) };
     let today = nestwatch::config::today();
-    common::seed_tally(today, USED_MINS * 60);
+    common::seed_tally(today, USED_SECS);
 
     let mut cfg = test_config();
     cfg.rules = Rules {
@@ -103,27 +106,27 @@ async fn an_afternoon_warns_three_times_in_order_shuts_down_once_and_re_arms_aft
     );
 
     // --- 14 left: the fifteen-minute warning, once --------------------------------------------
-    set_limit(114);
+    set_limit(115);
     assert!(
         wait_for(|| heard().len() == 1).await,
         "no warning at 14 minutes: {:?}",
         heard()
     );
     assert!(
-        heard()[0].starts_with("15 minutes of screen time left"),
-        "the threshold is announced, not the reading: {}",
+        heard()[0].starts_with("14 minutes of screen time left"),
+        "the minutes there are, not the threshold passed: {}",
         heard()[0]
     );
 
     // --- 4 left: the five-minute warning, and the fifteen is not repeated ----------------------
-    set_limit(104);
+    set_limit(105);
     assert!(
         wait_for(|| heard().len() == 2).await,
         "no warning at 4 minutes: {:?}",
         heard()
     );
     assert!(
-        heard()[1].starts_with("5 minutes of screen time left"),
+        heard()[1].starts_with("4 minutes of screen time left"),
         "{}",
         heard()[1]
     );
@@ -145,7 +148,7 @@ async fn an_afternoon_warns_three_times_in_order_shuts_down_once_and_re_arms_aft
             .iter()
             .map(|row| row["minutes_remaining"].as_u64().unwrap_or(0))
             .collect::<Vec<_>>(),
-        vec![15, 5, 1],
+        vec![14, 4, 1],
         "the history records each delivered warning once, in the order it was said"
     );
 
@@ -202,7 +205,7 @@ async fn an_afternoon_warns_three_times_in_order_shuts_down_once_and_re_arms_aft
 
     // --- The grant re-armed the countdown: crossing fifteen again is said again ---------------
     //
-    // 84 + the 30 granted is 114, so fourteen minutes are left once more. Said again because the
+    // 85 + the 30 granted is 115, so fourteen minutes are left once more. Said again because the
     // child's situation is new; a countdown that stayed spent after a grant would let the second
     // half of the afternoon end with no warning at all.
     //
@@ -212,14 +215,14 @@ async fn an_afternoon_warns_three_times_in_order_shuts_down_once_and_re_arms_aft
     // can only fall, this passes (the reset re-primes it); with both gone, this is the line that
     // fails. Defence in depth rather than dead code — the shape `control/mod.rs` documents for the
     // probe timeout — so do not delete either on the strength of a single surviving mutant.
-    set_limit(84);
+    set_limit(85);
     assert!(
         wait_for(|| heard().len() == 4).await,
         "no warning after the grant: {:?}",
         heard()
     );
     assert!(
-        heard()[3].starts_with("15 minutes of screen time left"),
+        heard()[3].starts_with("14 minutes of screen time left"),
         "{}",
         heard()[3]
     );

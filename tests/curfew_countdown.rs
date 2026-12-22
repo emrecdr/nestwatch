@@ -55,17 +55,17 @@ async fn bedtime_is_counted_down_while_curfew_is_on_and_not_announced_on_switchi
         "nothing to say twenty minutes out"
     );
 
-    // Fourteen minutes off: the fifteen-minute warning.
+    // Fourteen minutes off: past the fifteen-minute threshold, and told as fourteen.
     set(bedtime_in(14));
     assert!(
         wait_for(|| heard().len() == 1).await,
         "no countdown while curfew is on and bedtime is fourteen minutes away"
     );
-    assert_eq!(heard()[0], "Bedtime in 15 minutes.");
+    assert_eq!(heard()[0], "Bedtime in 14 minutes.");
 
     // Switched off, then on again with bedtime ten minutes away. Switching off re-primes the
-    // countdown, so the first reading afterwards announces nothing: a "15 minutes" now would tell
-    // the child about a threshold that passed while curfew was off.
+    // countdown, so the first reading afterwards announces nothing: a warning now would be for a
+    // threshold that passed while curfew was off.
     set(Curfew {
         enabled: false,
         ..bedtime_in(14)
@@ -85,8 +85,8 @@ async fn bedtime_is_counted_down_while_curfew_is_on_and_not_announced_on_switchi
     assert_eq!(
         heard(),
         vec![
-            "Bedtime in 15 minutes.".to_string(),
-            "Bedtime in 5 minutes — good time to save.".to_string(),
+            "Bedtime in 14 minutes.".to_string(),
+            "Bedtime in 4 minutes — good time to save.".to_string(),
         ],
         "switching curfew back on near bedtime announced a threshold it had already passed"
     );

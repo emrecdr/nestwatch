@@ -110,7 +110,6 @@ pub fn install() -> Result<()> {
     let existing_hash = existing.as_ref().map(|c| c.password_hash.as_str());
     let existing_recovery = protection::read_recovery_hash(&config::data_paths().dir);
     let forgot = args.iter().any(|a| a == "--forgot-password");
-    let reset = forgot && protection::gate_applies(existing_hash, false);
     let matched = if protection::gate_applies(existing_hash, forgot) {
         Some(require_current_secret(
             "install",
@@ -121,6 +120,26 @@ pub fn install() -> Result<()> {
     } else {
         None
     };
+    // Spent the moment it is accepted, as `uninstall` and `unlock` spend it: a run that stops below
+    // must not leave a used code working. The new one is on screen before the next question.
+    if matched == Some(Matched::RecoveryCode) {
+        replace_recovery_code(&config::data_paths().dir);
+    }
+
+    // A reset is more than its new password: every device is signed out and the recovery code is
+    // replaced, near the end of the run. One that failed in between left this file, and this run
+    // was let in by the password it saved, so the rest is done here.
+    let reset_pending = config::data_paths()
+        .dir
+        .join(protection::RESET_PENDING_FILE);
+    let finishing = matched.is_some() && reset_pending.exists();
+    if finishing {
+        println!(
+            "An earlier `install --forgot-password` did not finish. This run finishes it: every \
+             device is signed out and the recovery code is replaced."
+        );
+    }
+    let reset = finishing || (forgot && protection::gate_applies(existing_hash, false));
     let new_code = protection::needs_new_code(existing_recovery.as_deref(), matched, reset);
 
     // Port precedence: --port flag > existing config > default.
@@ -132,8 +151,9 @@ pub fn install() -> Result<()> {
     // Everything that must already be true, checked together before anything is touched — and
     // before the new-password prompt, so a machine that cannot be installed on never asks for a
     // new secret. The current-password gate above comes first on purpose: the fixes offered
-    // below change the machine, so they are only offered to someone who has passed it. Every step below this point changes something: it stops the running service,
-    // overwrites the binary, rewrites the firewall rule.
+    // below change the machine, so they are only offered to someone who has passed it. Every step
+    // below this point changes something: it stops the running service, overwrites the binary,
+    // rewrites the firewall rule.
     let mut findings = crate::preflight::gather(port);
     print!(
         "{}",
@@ -171,19 +191,31 @@ pub fn install() -> Result<()> {
         bail!("pre-flight checks failed — nothing was installed.");
     }
 
-    // Interactive by default; NESTWATCH_PASSWORD allows a silent/headless install.
-    let password = match password_from_env(std::env::var("NESTWATCH_PASSWORD").ok()) {
-        Some(headless) => headless?,
-        None => prompt_for_password()?,
+    // Interactive by default; NESTWATCH_PASSWORD allows a silent/headless install. `None` keeps the
+    // current password, which only someone who has just typed it is offered.
+    let new_password = match password_from_env(std::env::var("NESTWATCH_PASSWORD").ok()) {
+        Some(headless) => Some(headless?),
+        None => prompt_for_password(protection::may_keep_password(matched), new_code)?,
+    };
+    let password_hash = match &new_password {
+        Some(password) => auth::hash_password(password)?,
+        None => existing_hash.unwrap_or_default().to_string(),
     };
 
     let paths = config::data_paths();
     // Create + lock down the data dir BEFORE writing any secret into it.
     prepare_data_dir(&paths.dir)?;
 
+    // Before the new password is saved, never after: a run that ends between the two would leave a
+    // reset nobody knows is half done. Removed at the very end.
+    if reset {
+        std::fs::write(&reset_pending, "")
+            .with_context(|| format!("writing {}", reset_pending.display()))?;
+    }
+
     let cfg = Config {
         port,
-        password_hash: auth::hash_password(&password)?,
+        password_hash,
         // Anchor the clock to wherever this machine is at install time, so a later timezone
         // change (which a standard user can make with no UAC prompt) can't move the day boundary
         // or the curfew window. Re-recorded on every install, so a genuine relocation is handled
@@ -197,7 +229,8 @@ pub fn install() -> Result<()> {
         ..existing.unwrap_or_default()
     };
     cfg.save()?;
-    if reset {
+    // Once per reset: the run that finishes one is not another.
+    if reset && !finishing {
         audit.record("password_reset", serde_json::json!({}));
     }
 
@@ -259,7 +292,7 @@ pub fn install() -> Result<()> {
     }
 
     println!("\nInstalled.");
-    if let Some(note) = sessions_note(live_sessions, revoke_sessions) {
+    if let Some(note) = sessions_note(live_sessions, revoke_sessions, new_password.is_some()) {
         println!("{note}");
     }
     print_access_block(cfg.port, crate::pairing::Scope::Dashboard);
@@ -269,6 +302,11 @@ pub fn install() -> Result<()> {
     // Last, on purpose: a run that fails earlier must never replace a code it did not show.
     if new_code {
         replace_recovery_code(&paths.dir);
+    }
+    if reset {
+        // If it cannot be removed, the next install signs everyone out and replaces the code once
+        // more, which is a nuisance and not a hole.
+        let _ = std::fs::remove_file(&reset_pending);
     }
     Ok(())
 }
@@ -667,7 +705,22 @@ fn password_from_env(var: Option<String>) -> Option<Result<String>> {
 /// Every rejection says what was measured, not only what was required. The report that prompted
 /// this was "I am entering 10 characters and it says I need 10": a message that only restates the
 /// rule cannot resolve that, and a message carrying the count resolves it immediately.
-fn prompt_for_password() -> Result<String> {
+///
+/// `None` keeps the current password, offered only when `may_keep`.
+fn prompt_for_password(may_keep: bool, new_code: bool) -> Result<Option<String>> {
+    println!("{}", password_intro(may_keep, new_code));
+    prompt_with(may_keep, |prompt| rpassword::prompt_password(prompt))
+}
+
+/// What is said before the password question.
+///
+/// A routine update is asked by somebody who has just typed the password, and needs only to hear
+/// that Enter keeps it: having to choose one again, twice, on every update is a step to get wrong
+/// for nothing. Everyone else is choosing one, and hears what losing it means.
+fn password_intro(may_keep: bool, new_code: bool) -> String {
+    if may_keep {
+        return "\nPress Enter to keep your current password, or type a new one.\n".into();
+    }
     // Said *before* the prompt, not after, because it changes how the password is chosen.
     //
     // There is no reset link, no recovery email and no vendor to ring — those all need an account
@@ -683,26 +736,46 @@ fn prompt_for_password() -> Result<String> {
     // the password recoverable, so the paragraph below stays.
     //
     // There are two ways back, independent of each other so a parent who has lost one still has
-    // the other: the recovery code `install` prints at the end, and `install --forgot-password`.
-    // Both need an elevated console *on this PC*, which is exactly what a parent away from home
-    // does not have. Better to spend these lines here.
-    println!(
+    // the other: the recovery code, and `install --forgot-password`. Both need an elevated console
+    // *on this PC*, which is exactly what a parent away from home does not have. Better to spend
+    // these lines here. The code is said to come at the end only by a run that will print one: a
+    // parent told to wait for a code that never appears goes looking for it.
+    let code = if new_code {
+        "the recovery code this install prints at the end"
+    } else {
+        "your recovery code"
+    };
+    format!(
         "\nThis password cannot be reset remotely. There is no account behind it and no recovery\n\
          email. If it is lost, there are two ways back, both from an elevated console on this PC:\n\
-         the recovery code this install prints at the end, or `nestwatch install --forgot-password`.\n\
+         {code}, or `nestwatch install --forgot-password`.\n\
          Each device asks for it again a month after it signs in, so put it in a password\n\
          manager now rather than trusting memory.\n"
-    );
-    prompt_with(|prompt| rpassword::prompt_password(prompt))
+    )
 }
 
 /// The prompt loop, asking through `ask` so a test can answer it. `rpassword` reads the terminal,
 /// which no test has, so the retries and the count of attempts left were untested (`O109`).
-fn prompt_with(mut ask: impl FnMut(&str) -> std::io::Result<String>) -> Result<String> {
+///
+/// Enter alone keeps the current password when `may_keep`, with nothing to confirm; otherwise it is
+/// an entry like any other, and too short.
+fn prompt_with(
+    may_keep: bool,
+    mut ask: impl FnMut(&str) -> std::io::Result<String>,
+) -> Result<Option<String>> {
     const TRIES: u32 = 5;
+    let question = if may_keep {
+        "New password (Enter keeps the current one): "
+    } else {
+        "Set a control password: "
+    };
 
     for attempt in 1..=TRIES {
-        let pw = ask("Set a control password: ")?;
+        let pw = ask(question)?;
+        if may_keep && pw.is_empty() {
+            println!("Keeping your current password.");
+            return Ok(None);
+        }
         let confirm = ask("Confirm password:      ")?;
 
         let complaint = if pw != confirm {
@@ -716,7 +789,7 @@ fn prompt_with(mut ask: impl FnMut(&str) -> std::io::Result<String>) -> Result<S
                 if let Some(note) = auth::password_caution(&pw) {
                     println!("{note}");
                 }
-                return Ok(pw);
+                return Ok(Some(pw));
             }
             Some(msg) if attempt < TRIES => {
                 println!("\n{msg}\nLet's try again ({} left).\n", TRIES - attempt);
@@ -982,30 +1055,39 @@ fn settle_sessions(sessions: &std::path::Path, revoke: bool) -> usize {
 const HOW_TO_END_SESSIONS: &str = "Sign one out from Signed-in devices on the dashboard, or run \
                                    install again with --revoke-sessions to sign out all of them.";
 
-/// What `install` tells the parent about the devices still signed in after it set a password.
+/// What `install` tells the parent about the devices still signed in when it finishes.
 ///
-/// `install` is the documented way back in for a parent who has forgotten the password, and for
-/// that parent keeping every device signed in is the feature (README, *If you forget the
-/// password*). But the same door is the one a parent reaches for when they think someone else has
-/// the password, and the other path that sets it — `api::change_password` — signs every device
-/// out. Making the two agree by signing the house out on every reinstall would cost each routine
-/// upgrade a round of sign-ins, so instead the door says how many devices stay signed in, and
-/// `--revoke-sessions` ends them all. `None` when there is nothing to say. Was `O90`.
-fn sessions_note(live: usize, revoked: bool) -> Option<String> {
+/// `install` can set a new password, and the other path that sets one — `api::change_password` —
+/// signs every other device out. A parent who thinks someone else has the password may reach for
+/// either. Making the two agree by signing the house out on every reinstall would cost each routine
+/// upgrade a round of sign-ins, so instead this says how many devices stay signed in, and
+/// `--revoke-sessions` ends them all. `changed` is whether this run set a password: one that kept
+/// it must not say it changed. `None` when there is nothing to say. Was `O90`.
+fn sessions_note(live: usize, revoked: bool, changed: bool) -> Option<String> {
+    let password = if changed { "the new" } else { "your" };
+    let why = |sessions: &str| {
+        if changed {
+            format!(" — the password changed, {sessions} did not")
+        } else {
+            String::new()
+        }
+    };
     match (live, revoked) {
         (0, false) => None,
         (0, true) => Some("No devices were signed in.".into()),
-        (1, true) => Some("Signed out 1 device. It signs in again with the new password.".into()),
+        (1, true) => Some(format!(
+            "Signed out 1 device. It signs in again with {password} password."
+        )),
         (n, true) => Some(format!(
-            "Signed out {n} devices. Everyone signs in again with the new password."
+            "Signed out {n} devices. Everyone signs in again with {password} password."
         )),
         (1, false) => Some(format!(
-            "1 device is still signed in and stays signed in — the password changed, its session \
-             did not. {HOW_TO_END_SESSIONS}"
+            "1 device is still signed in and stays signed in{}. {HOW_TO_END_SESSIONS}",
+            why("its session")
         )),
         (n, false) => Some(format!(
-            "{n} devices are still signed in and stay signed in — the password changed, their \
-             sessions did not. {HOW_TO_END_SESSIONS}"
+            "{n} devices are still signed in and stay signed in{}. {HOW_TO_END_SESSIONS}",
+            why("their sessions")
         )),
     }
 }
@@ -2167,32 +2249,50 @@ mod tests {
     /// Singular and plural both, because "1 devices are" reads as a bug in the tool.
     #[test]
     fn install_says_how_many_devices_stay_signed_in_and_what_revoking_did() {
-        assert_eq!(sessions_note(0, false), None, "nothing to say about nobody");
-        let one = sessions_note(1, false).expect("one device is worth a line");
+        assert_eq!(
+            sessions_note(0, false, true),
+            None,
+            "nothing to say about nobody"
+        );
+        let one = sessions_note(1, false, true).expect("one device is worth a line");
         assert!(
             one.starts_with("1 device is still signed in") && one.contains("--revoke-sessions"),
             "{one}"
         );
-        let two = sessions_note(2, false).expect("two devices are worth a line");
+        let two = sessions_note(2, false, true).expect("two devices are worth a line");
         assert!(
             two.starts_with("2 devices are still signed in") && two.contains("Signed-in devices"),
             "{two}"
         );
         assert_eq!(
-            sessions_note(0, true).as_deref(),
+            sessions_note(0, true, true).as_deref(),
             Some("No devices were signed in."),
             "asking to revoke when nobody was signed in is answered, not ignored"
         );
-        let revoked = sessions_note(3, true).expect("a revocation is reported");
+        let revoked = sessions_note(3, true, true).expect("a revocation is reported");
         assert!(
             revoked.starts_with("Signed out 3 devices") && revoked.contains("new password"),
             "{revoked}"
         );
         assert!(
-            sessions_note(1, true)
+            sessions_note(1, true, true)
                 .unwrap()
                 .starts_with("Signed out 1 device.")
         );
+    }
+
+    /// A run that kept the password never says it changed, and still says who is signed in.
+    #[test]
+    fn a_kept_password_is_not_reported_as_changed() {
+        for live in [1, 3] {
+            let changed = sessions_note(live, false, true).unwrap();
+            assert!(changed.contains("the password changed"), "{changed}");
+            let kept = sessions_note(live, false, false).unwrap();
+            assert!(!kept.contains("changed"), "{kept}");
+            assert!(kept.contains("signed in. Sign one out"), "{kept}");
+            let out = sessions_note(live, true, false).unwrap();
+            assert!(out.ends_with("with your password."), "{out}");
+        }
     }
 
     /// The count is read from disk the way the service reads it, and nothing is ended unless
@@ -2759,20 +2859,66 @@ mod tests {
     fn a_mismatched_confirmation_asks_again() {
         let mut answers = ["kw7pxq2mzv", "kw7pxq2mzX", "kw7pxq2mzv", "kw7pxq2mzv"].into_iter();
         let mut asked = 0;
-        let pw = prompt_with(|_| {
+        let pw = prompt_with(false, |_| {
             asked += 1;
             Ok(answers.next().expect("asked too often").to_string())
         })
         .expect("the second pair matches");
-        assert_eq!(pw, "kw7pxq2mzv");
+        assert_eq!(pw.as_deref(), Some("kw7pxq2mzv"));
         assert_eq!(asked, 4);
+    }
+
+    /// Somebody who has just typed the current password keeps it with Enter, asked once and nothing
+    /// to confirm, or types a new one as anyone does.
+    #[test]
+    fn enter_keeps_the_password_only_for_someone_who_typed_it() {
+        let mut questions = Vec::new();
+        let kept = prompt_with(true, |q| {
+            questions.push(q.to_string());
+            Ok(String::new())
+        });
+        assert_eq!(kept.unwrap(), None);
+        assert_eq!(questions, ["New password (Enter keeps the current one): "]);
+
+        let typed = prompt_with(true, |_| Ok("kw7pxq2mzv".into()));
+        assert_eq!(typed.unwrap().as_deref(), Some("kw7pxq2mzv"));
+
+        let mut asked = 0;
+        let err = prompt_with(false, |_| {
+            asked += 1;
+            Ok(String::new())
+        });
+        assert!(
+            err.is_err(),
+            "nothing to keep, so an empty entry is refused"
+        );
+        assert_eq!(asked, 10);
+    }
+
+    /// What is said before the question. A code is promised at the end only by a run that prints
+    /// one, and a routine update hears about Enter instead of what losing the password means.
+    #[test]
+    fn the_password_intro_promises_a_code_only_when_one_is_printed() {
+        let first = password_intro(false, true);
+        assert!(
+            first.contains("the recovery code this install prints at the end, or"),
+            "{first}"
+        );
+        let has_code = password_intro(false, false);
+        assert!(!has_code.contains("prints at the end"), "{has_code}");
+        assert!(has_code.contains("your recovery code, or"), "{has_code}");
+        for new_code in [false, true] {
+            let update = password_intro(true, new_code);
+            assert!(update.contains("Press Enter to keep"), "{update}");
+            assert!(!update.contains("recovery code"), "{update}");
+        }
     }
 
     /// The fifth failed try ends it, and not the fourth or a sixth.
     #[test]
     fn the_fifth_failed_try_ends_it() {
         let mut asked = 0;
-        let err = prompt_with(|_| {
+        let err = prompt_with(false, |_| {
             asked += 1;
             Ok(if asked % 2 == 1 {
                 "kw7pxq2mzv"

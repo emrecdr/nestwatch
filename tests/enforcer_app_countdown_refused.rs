@@ -21,9 +21,10 @@ async fn a_warning_the_os_refused_is_not_recorded() {
     let tmp = ScratchDir::new("enforcer-app-countdown-refused");
     // SAFETY: single-threaded test entry, before any data-dir access; own test binary.
     unsafe { std::env::set_var("NESTWATCH_DATA_DIR", tmp.path()) };
+    // The half minute keeps the seconds a slow run charges from changing the minutes left.
     common::seed_usage(&Usage {
         day: Some(nestwatch::config::today()),
-        per_app_secs: [("minecraft.exe".to_string(), 100 * 60)].into(),
+        per_app_secs: [("minecraft.exe".to_string(), 100 * 60 + 30)].into(),
         ..Default::default()
     });
 
@@ -77,7 +78,7 @@ async fn a_warning_the_os_refused_is_not_recorded() {
         );
     }
     assert!(
-        attempted()[0].starts_with("Minecraft.exe: 15 minutes left today."),
+        attempted()[0].starts_with("Minecraft.exe: 14 minutes left today."),
         "{:?}",
         attempted()
     );

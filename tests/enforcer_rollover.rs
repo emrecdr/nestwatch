@@ -113,7 +113,8 @@ async fn the_morning_after_an_over_limit_day_is_judged_by_its_own_minutes() {
     );
 
     // Today's countdown counts today's minutes: a limit lowered to fourteen leaves fourteen, and
-    // the child hears the fifteen-minute warning. Counting yesterday's would leave nothing.
+    // the child is told so, or thirteen once a second of today is charged. Counting yesterday's
+    // would leave nothing.
     config.write().unwrap().rules.daily_budget_mins = 14;
     waker.send_modify(|n| *n += 1);
     assert!(
@@ -124,7 +125,9 @@ async fn the_morning_after_an_over_limit_day_is_judged_by_its_own_minutes() {
     let heard = fake.notification_bodies();
     assert_eq!(heard.len(), 1, "{heard:?}");
     assert!(
-        heard[0].starts_with("15 minutes of screen time left today."),
+        ["14", "13"].iter().any(|mins| {
+            heard[0].starts_with(&format!("{mins} minutes of screen time left today."))
+        }),
         "{heard:?}"
     );
     assert!(fake.shutdowns().is_empty());

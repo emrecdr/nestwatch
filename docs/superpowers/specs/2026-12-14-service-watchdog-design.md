@@ -13,6 +13,16 @@ Date: 2026-12-14, rewritten 2026-12-15. Status: proposed design.
 
 This replaces the 2026-12-14 scheduled-task design.
 
+**Changed after 0.14.0 (2026-12-22), from a review of the release:**
+- Someone who has just typed the current password may keep it by pressing Enter. Part 1 had `install`
+  always ask for the password to set.
+- `install` replaces a used recovery code the moment it accepts it, as Part 2 says. As built, it
+  waited until the end of the run.
+- A `--forgot-password` run that fails partway leaves `reset.pending` in the data folder, and the
+  next `install` finishes the reset.
+- `lock_intact` also requires that Administrators keep *read control* and *write DAC*, and that
+  nobody but they and SYSTEM holds *write DAC*.
+
 ## Intent
 
 The owner's son uses the managed PC and **must stay a local Administrator**. The owner's words: *"I

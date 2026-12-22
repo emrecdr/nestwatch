@@ -33,6 +33,7 @@ pub const PASSWORD: &str = "test-password";
 /// Bedtime is moved rather than the clock: a test writes one of these and wakes the loop, the way
 /// a parent's edit does. Negative `mins` gives a window already open.
 pub fn bedtime_in(mins: i64) -> nestwatch::curfew::Curfew {
+    clear_of_the_minute();
     let start = nestwatch::clock::now() + chrono::Duration::minutes(mins);
     let hm = |t: chrono::DateTime<chrono::FixedOffset>| t.format("%H:%M").to_string();
     nestwatch::curfew::Curfew {
@@ -398,6 +399,18 @@ pub fn clear_of_midnight() {
 pub fn clear_of_midnight_by(needed: std::time::Duration) {
     while let Some(wait) = wait_for_room(nestwatch::clock::now(), needed) {
         std::thread::sleep(wait);
+    }
+}
+
+/// Wait out the last seconds of a clock minute.
+///
+/// A window's start is written to the minute, so one set as this minute ends and read as the next
+/// begins is a minute nearer than the test asked for. A warning says the minutes there are, so the
+/// test would expect one number and hear another.
+pub fn clear_of_the_minute() {
+    let second = chrono::Timelike::second(&nestwatch::clock::now());
+    if second >= 58 {
+        std::thread::sleep(std::time::Duration::from_secs((60 - second).into()));
     }
 }
 

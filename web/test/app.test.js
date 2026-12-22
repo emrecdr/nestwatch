@@ -734,6 +734,42 @@ test("the activity request names the period and the date", async () => {
   assert.equal(seen[3], "/api/screentime?period=week", "Today drops the date again");
 });
 
+// The minute poll, the tabs, the arrows and the bars all ask for this card, and answers can come
+// back in any order.
+test("a late answer to an earlier request does not replace the period on screen", async () => {
+  const waiting = [];
+  const a = loadApp({ fetch: (url) => new Promise((done) => waiting.push({ url, done })) });
+  const answer = (i, period) =>
+    waiting[i].done({ ok: true, status: 200, json: async () => ({ ...WEEK, period }) });
+
+  const first = a.setActPeriod("month");
+  const second = a.setActPeriod("day");
+  answer(1, "day");
+  assert.equal(await second, true);
+  assert.equal(a.loadingScreentime, false);
+  answer(0, "month");
+  assert.equal(await first, false, "nobody is waiting for that answer any more");
+  assert.equal(a.screentime.period, "day", "the card shows the tab that is lit");
+});
+
+test("an earlier request that fails late says nothing and leaves the spinner to the later one", async () => {
+  const waiting = [];
+  const a = loadApp({ fetch: () => new Promise((done, fail) => waiting.push({ done, fail })) });
+  const said = [];
+  a.toast = (m) => said.push(m);
+
+  const first = a.setActPeriod("month");
+  const second = a.setActPeriod("day");
+  waiting[0].fail(new Error("network"));
+  assert.equal(await first, false);
+  assert.deepEqual(said, []);
+  assert.equal(a.loadingScreentime, true, "the later request is still out");
+  waiting[1].fail(new Error("network"));
+  assert.equal(await second, false);
+  assert.equal(said.length, 1, "the request on screen does report its failure");
+  assert.equal(a.loadingScreentime, false);
+});
+
 test("stepping forward stops at the period that holds today", async () => {
   const { a, seen } = actWithFetch();
   a.screentime = { ...WEEK, includes_today: true };

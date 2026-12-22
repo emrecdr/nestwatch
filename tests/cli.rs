@@ -836,7 +836,7 @@ mod off_windows {
     }
 
     /// A first install prints a recovery code. Typed sloppily, it gets through once, is replaced by
-    /// a new one at the end of that run, and is refused after that.
+    /// a new one there and then, and is refused after that.
     #[test]
     fn a_fresh_install_prints_a_recovery_code_that_works_once() {
         let scratch = ScratchDir::new("cli-code-once");
@@ -861,6 +861,91 @@ mod off_windows {
             Some(0),
             "the new one works"
         );
+    }
+
+    /// A recovery code is spent the moment it is accepted, as it is for `uninstall` and `unlock`: a
+    /// run that then stops has still replaced it and shown the new one.
+    #[test]
+    fn a_recovery_code_is_spent_even_when_the_install_then_stops() {
+        let scratch = ScratchDir::new("cli-code-stopped");
+        let data = scratch.join("data");
+        let a = code_in(&install(&data, &["--port", &free_port()]).out());
+        let held = std::net::TcpListener::bind(("0.0.0.0", 0)).unwrap();
+        let port = held.local_addr().unwrap().port().to_string();
+        let stopped = gated(&data, &["install", "--port", &port], Some(&a));
+        assert_eq!(stopped.code, Some(1), "{}", stopped.out());
+        assert!(
+            stopped.stderr.contains("pre-flight checks failed"),
+            "{}",
+            stopped.stderr
+        );
+        let b = code_in(&stopped.out());
+        drop(held);
+        let old = gated(&data, &["unlock"], Some(&a)).stderr;
+        assert!(
+            old.contains("needs your current dashboard password"),
+            "{old}"
+        );
+        let new = gated(&data, &["unlock"], Some(&b)).stderr;
+        assert!(
+            new.contains("only available on Windows"),
+            "past the gate: {new}"
+        );
+    }
+
+    /// A reset that fails after the new password is saved is finished by the next `install`, which
+    /// is asked for by that new password and so looks like any other: every device is signed out
+    /// and the recovery code is replaced. Once finished, it is not done again.
+    #[test]
+    fn a_reset_that_failed_partway_is_finished_by_the_next_install() {
+        use nestwatch::sessionstore::FileSessionStore;
+        const NEW: &str = "another-pass-42";
+        let scratch = ScratchDir::new("cli-forgot-partway");
+        let data = scratch.path();
+        let a = code_in(&install(data, &["--port", &free_port()]).out());
+        let sessions = scratch.join("sessions.json");
+        seed_session(&sessions);
+        let live = || FileSessionStore::new(sessions.clone()).snapshot().len();
+        let run = |args: &[&str]| {
+            let mut cmd = command(data, args);
+            cmd.env("NESTWATCH_PASSWORD", NEW)
+                .env("NESTWATCH_CURRENT_PASSWORD", NEW)
+                .env("HOSTNAME", "nw-cli-host")
+                .env_remove("COMPUTERNAME");
+            finish(cmd, &args.join(" "))
+        };
+
+        // A folder where the certificate should be stops the run between saving the password and
+        // starting the service.
+        let cert = data.join("cert.pem");
+        let kept = std::fs::read(&cert).unwrap();
+        std::fs::remove_file(&cert).unwrap();
+        std::fs::create_dir(&cert).unwrap();
+        let failed = run(&["install", "--forgot-password"]);
+        assert_ne!(failed.code, Some(0), "{}", failed.out());
+        assert_eq!(live(), 1, "the failed run signed nobody out");
+        std::fs::remove_dir(&cert).unwrap();
+        std::fs::write(&cert, kept).unwrap();
+
+        let finished = run(&["install"]);
+        assert_eq!(finished.code, Some(0), "{}", finished.stderr);
+        assert_eq!(live(), 0, "the reset signs every device out");
+        assert_ne!(
+            code_in(&finished.out()),
+            a,
+            "and replaces the recovery code"
+        );
+
+        seed_session(&sessions);
+        let ordinary = run(&["install"]);
+        assert_eq!(ordinary.code, Some(0), "{}", ordinary.stderr);
+        assert_eq!(live(), 1, "a finished reset is not done again");
+        assert!(!ordinary.out().contains("Recovery code: "));
+        let resets = audit_events(data)
+            .iter()
+            .filter(|e| e["event"] == "password_reset")
+            .count();
+        assert_eq!(resets, 1, "one reset, one row");
     }
 
     /// A reinstall with the password leaves the recovery code alone and prints none.

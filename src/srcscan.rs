@@ -466,6 +466,15 @@ mod tests {
         );
     }
 
+    /// Text left open at the end of the file is still a statement, and an end with nothing left
+    /// open adds none. Only the shape of the repository's own files checked this, so the guard on
+    /// it stopped being tested when one of them changed.
+    #[test]
+    fn an_unfinished_last_statement_is_kept_and_a_finished_one_adds_nothing() {
+        assert_eq!(parts("let a = 1;\nlet b"), ["let a = 1;", "let b"]);
+        assert_eq!(parts("let a = 1;\n"), ["let a = 1;"]);
+    }
+
     /// A match is reported on its own line, counted from one. Guards print this only when they
     /// fire, so nothing read it on a passing run, and a `line_of` answering 1 passed (`O109`): the
     /// next real failure would have pointed at the top of the file.

@@ -7,6 +7,33 @@ A released entry is normally left alone; `git` holds what it said. The one excep
 replaces, because a reader meeting it under a released heading has no way to know a later entry
 retracts it. `0.6.0`'s integration note is the first and so far only case.
 
+## [Unreleased]
+
+### Changed
+
+- **A routine update no longer makes you choose a password.** After you type your current password,
+  `install` lets you press Enter to keep it, where it used to ask for a new one, twice, every time.
+  Typing a new one still sets it. Somebody let in by the recovery code or by `--forgot-password`
+  does not know the password, so they still choose one.
+
+### Fixed
+
+- **A warning says the minutes there are.** When a routine or an edit lowered a limit to just above
+  what was already used, the child was told the threshold it had passed: "15 minutes left" with 6 to
+  go. Now it says 6. The same goes for the PC's own time and for bedtime.
+- **`install` no longer promises a recovery code it does not print.** It said the code comes "at the
+  end" on every run, and most updates keep the code you have.
+- **A recovery code is spent as soon as `install` accepts it**, as `uninstall` and `unlock` already
+  did, and the new one is shown at once. A run that then stopped used to leave the old one working.
+- **An interrupted `install --forgot-password` is finished by the next `install`.** If it failed after
+  saving the new password, trying again without the flag never signed the devices out or replaced
+  the recovery code.
+- **The service puts its lock back in two more cases:** when the permission list lets an account
+  other than Administrators rewrite it, and when it no longer lets Administrators do so, which would
+  have shut you out as well. `doctor` called both locked.
+- **The Activity card always shows the period you chose.** When two requests overlapped, the older
+  answer could land last and put another period's figures under the chosen tab.
+
 ## [0.14.0] — 2026-12-17
 
 ### Added

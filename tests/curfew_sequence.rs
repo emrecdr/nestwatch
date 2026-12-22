@@ -62,8 +62,8 @@ async fn a_bedtime_is_counted_down_enforced_extended_and_enforced_again() {
 
     // The countdown, each warning once and in order.
     for (mins, said) in [
-        (14, "Bedtime in 15 minutes."),
-        (4, "Bedtime in 5 minutes — good time to save."),
+        (14, "Bedtime in 14 minutes."),
+        (4, "Bedtime in 4 minutes — good time to save."),
         (1, "Bedtime in 1 minute!"),
     ] {
         let before = heard().len();
@@ -118,7 +118,7 @@ async fn a_bedtime_is_counted_down_enforced_extended_and_enforced_again() {
     );
     assert_eq!(
         heard()[3],
-        "Bedtime in 5 minutes — good time to save.",
+        "Bedtime in 4 minutes — good time to save.",
         "{:?}",
         heard()
     );
@@ -144,5 +144,5 @@ async fn a_bedtime_is_counted_down_enforced_extended_and_enforced_again() {
         .filter(|r| r["event"] == "curfew_countdown")
         .map(|r| r["minutes_remaining"].clone())
         .collect();
-    assert_eq!(rows, [5, 1, 5, 15].map(serde_json::Value::from));
+    assert_eq!(rows, [4, 1, 4, 14].map(serde_json::Value::from));
 }

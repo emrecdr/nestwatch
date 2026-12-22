@@ -1543,6 +1543,8 @@ function app() {
     loadingUsage: false,
     screentime: emptyScreentime(),
     loadingScreentime: false,
+    // The card's newest request, so an answer knows whether another has been made since.
+    _actAsk: null,
     // The Activity card: which tab, which date in it (`null` is the period holding today), which
     // app is shown alone (`null` for all of them), and whether the app list is opened past ten.
     actPeriod: readActPeriod(),
@@ -3383,7 +3385,10 @@ function app() {
     // `this[field]` is assigned only on success, so the field itself answers "did this arrive"
     // and no caller needs a second flag for it — start it at `null`/`[]` and let its own emptiness
     // be the signal, the way every panel here already does.
-    async loadList(url, field, flag, errMsg) {
+    //
+    // `wanted` (optional) says whether the answer is still wanted when it arrives. A field asked
+    // for with one URL at a time needs none; see `loadScreentime`, whose URL changes.
+    async loadList(url, field, flag, errMsg, wanted = () => true) {
       if (flag) this[flag] = true;
       try {
         const r = await fetch(url);
@@ -3396,13 +3401,15 @@ function app() {
         // its old value, no toast fired, and every caller's `errMsg` was dead code for the failure
         // it actually names. Cards gated on `length > 0` then render as "nothing to show".
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        this[field] = await r.json();
+        const answer = await r.json();
+        if (!wanted()) return false;
+        this[field] = answer;
         return true;
       } catch {
-        if (errMsg) this.toast(errMsg, "error");
+        if (errMsg && wanted()) this.toast(errMsg, "error");
         return false;
       } finally {
-        if (flag) this[flag] = false;
+        if (flag && wanted()) this[flag] = false;
       }
     },
 
@@ -3812,13 +3819,19 @@ function app() {
 
     // The request for the period on screen. No date means "the one holding today", which is what
     // the server assumes too, so the URL a parent bookmarks keeps meaning "now".
+    //
+    // Only the newest request may fill the card. The minute poll, the tabs, the arrows and the bars
+    // all ask, and answers can come back in any order: an older one landing last would put another
+    // period's figures under the tab the parent just chose.
     loadScreentime() {
+      const ask = (this._actAsk = Symbol());
       const date = this.actDate ? "&date=" + this.actDate : "";
       return this.loadList(
         "/api/screentime?period=" + this.actPeriod + date,
         "screentime",
         "loadingScreentime",
         this.t("tFailedLoadScreenTime"),
+        () => ask === this._actAsk,
       );
     },
 

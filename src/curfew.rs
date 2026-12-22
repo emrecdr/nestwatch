@@ -519,24 +519,26 @@ pub async fn run_enforcer(
     }
 }
 
-/// What the child is told as bedtime approaches. `mins` is one of
-/// [`crate::countdown::WARN_AT_MINS`]; mirrors `rules::budget_countdown_message`.
+/// What the child is told as bedtime approaches, `mins` being what
+/// [`crate::countdown::Countdown`] announced; mirrors `rules::budget_countdown_message`.
 fn bedtime_message(mins: u32, lang: Language) -> String {
     match (lang, mins) {
         (Language::En, 1) => "Bedtime in 1 minute!".to_string(),
-        (Language::En, 5) => "Bedtime in 5 minutes — good time to save.".to_string(),
+        (Language::En, 2..=5) => format!("Bedtime in {mins} minutes — good time to save."),
         (Language::En, m) => format!("Bedtime in {m} minutes."),
         // Dutch splits singular/plural at the same place English does (minuut/minuten), so the
         // shape of the match carries over. That is luck, not a rule — a language that pluralises
         // differently needs its own arms rather than a translated catch-all.
         (Language::Nl, 1) => "Over 1 minuut is het bedtijd!".to_string(),
-        (Language::Nl, 5) => "Over 5 minuten is het bedtijd — sla je werk even op.".to_string(),
+        (Language::Nl, 2..=5) => {
+            format!("Over {mins} minuten is het bedtijd — sla je werk even op.")
+        }
         (Language::Nl, m) => format!("Over {m} minuten is het bedtijd."),
         // Turkish takes the singular after a numeral, so the split here is stylistic rather than
         // grammatical — see the fuller note on `rules::budget_countdown_message`.
         (Language::Tr, 1) => "1 dakika sonra yatma vakti!".to_string(),
-        (Language::Tr, 5) => {
-            "5 dakika sonra yatma vakti — işini kaydetmek için iyi bir zaman.".to_string()
+        (Language::Tr, 2..=5) => {
+            format!("{mins} dakika sonra yatma vakti — işini kaydetmek için iyi bir zaman.")
         }
         (Language::Tr, m) => format!("{m} dakika sonra yatma vakti."),
     }
@@ -1366,6 +1368,18 @@ mod tests {
                 );
                 assert!(!msg.is_empty(), "{lang:?} must have a string for {m}");
             }
+        }
+    }
+
+    /// Bedtime moved closer by an edit is announced with the minutes there are, worded like the
+    /// threshold above them.
+    #[test]
+    fn minutes_between_the_thresholds_are_worded_like_the_threshold_above_them() {
+        for lang in Language::ALL {
+            let say = |m| bedtime_message(m, lang);
+            assert_eq!(say(2), say(5).replace('5', "2"), "{lang:?}");
+            assert_eq!(say(6), say(15).replace("15", "6"), "{lang:?}");
+            assert_ne!(say(2), say(15).replace("15", "2"), "{lang:?}");
         }
     }
 

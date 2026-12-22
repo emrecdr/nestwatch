@@ -38,10 +38,11 @@ async fn an_app_limit_warns_three_times_in_order_and_records_each_delivered_warn
     // SAFETY: single-threaded test entry, before any data-dir access; own test binary.
     unsafe { std::env::set_var("NESTWATCH_DATA_DIR", tmp.path()) };
     // A hundred minutes of Minecraft (the fake's pid 1003) already played, so a limit of 120
-    // leaves twenty: above every threshold.
+    // leaves over nineteen: above every threshold. The half minute more keeps the seconds a slow
+    // run charges from changing the minutes left, which are rounded down.
     common::seed_usage(&Usage {
         day: Some(nestwatch::config::today()),
-        per_app_secs: [("minecraft.exe".to_string(), 100 * 60)].into(),
+        per_app_secs: [("minecraft.exe".to_string(), 100 * 60 + 30)].into(),
         ..Default::default()
     });
 
@@ -85,10 +86,10 @@ async fn an_app_limit_warns_three_times_in_order_and_records_each_delivered_warn
     assert_eq!(heard(), Vec::<String>::new(), "nothing said above 15");
 
     for (limit, expected) in [
-        (115, "Minecraft.exe: 15 minutes left today."),
+        (115, "Minecraft.exe: 14 minutes left today."),
         (
             105,
-            "Minecraft.exe: 5 minutes left today — good time to save.",
+            "Minecraft.exe: 4 minutes left today — good time to save.",
         ),
         (101, "Minecraft.exe: 1 minute left!"),
     ] {
@@ -116,8 +117,8 @@ async fn an_app_limit_warns_three_times_in_order_and_records_each_delivered_warn
     assert_eq!(
         fields,
         [
-            (Some(15), Some(115)),
-            (Some(5), Some(105)),
+            (Some(14), Some(115)),
+            (Some(4), Some(105)),
             (Some(1), Some(101))
         ],
         "each delivered warning recorded once, in order, with the limit it counted down to"

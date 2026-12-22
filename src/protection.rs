@@ -103,15 +103,26 @@ pub fn normalise_code(input: &str) -> String {
         .collect()
 }
 
-/// Whether this run must issue a new recovery code: when none exists yet (a first install, or the
-/// first upgrade since codes existed), when the old one was just used, or when the password was
-/// reset with `--forgot-password` (which replaces the code the child may have seen).
-pub fn needs_new_code(
-    existing: Option<&str>,
-    matched: Option<Matched>,
-    forgot_password: bool,
-) -> bool {
-    existing.is_none() || matched == Some(Matched::RecoveryCode) || forgot_password
+/// The file whose presence says an `install --forgot-password` saved its new password and did not
+/// finish. The next `install` is let in by that new password, so without this it would look like any
+/// other, and the reset's other half would never happen: every device signed out, and the recovery
+/// code replaced.
+pub const RESET_PENDING_FILE: &str = "reset.pending";
+
+/// Whether `install` may offer to keep the current password: only to someone who has just typed it.
+/// Anyone let in by the recovery code or by `--forgot-password` does not know it, so keeping it
+/// would leave them where they were.
+pub fn may_keep_password(matched: Option<Matched>) -> bool {
+    matched == Some(Matched::Password)
+}
+
+/// Whether `install` must issue a new recovery code at its end: when none exists yet (a first
+/// install, or the first upgrade since codes existed), or when the password was reset with
+/// `--forgot-password` (which replaces the code the child may have seen). Never when the old code
+/// was just used: that one was replaced the moment it was accepted, and a second new code would
+/// make the first a dud the parent has already written down.
+pub fn needs_new_code(existing: Option<&str>, matched: Option<Matched>, reset: bool) -> bool {
+    matched != Some(Matched::RecoveryCode) && (existing.is_none() || reset)
 }
 
 /// The stored hash of the recovery code, if there is one. A missing or blank file is none.
@@ -131,16 +142,22 @@ pub fn write_recovery_hash(dir: &Path, phc: &str) -> std::io::Result<()> {
 /// the rule is a single value to read.
 const FORBIDDEN: u32 = 0xF009_0062;
 
-/// What SYSTEM must keep for the service to put its own lock back: read-control `0x2_0000` and
-/// write-DAC `0x4_0000`.
-const SYSTEM_NEEDS: u32 = 0x6_0000;
+/// Rewriting the list itself. SYSTEM and Administrators hold it, and nobody else may: whoever does
+/// can give themselves any right above.
+const WRITE_DAC: u32 = 0x4_0000;
+
+/// What SYSTEM and Administrators must both keep: read-control `0x2_0000` and write-DAC. SYSTEM
+/// puts the lock back with them; for Administrators they are the parent's guaranteed way back.
+const WAY_BACK: u32 = 0x6_0000;
 
 /// Whether `dacl` (SDDL, as `svclock::read_dacl` returns it) still carries the lock.
 ///
 /// Read by meaning rather than compared as text, because Windows may print the entries in another
 /// order or a right as hex. Intact means: every entry allows (no deny entries — the lock never
-/// writes one); no entry for anyone but SYSTEM holds a `FORBIDDEN` right; and SYSTEM keeps
-/// read-control and write-DAC. Anything unreadable is not intact, so it gets re-applied.
+/// writes one); no entry for anyone but SYSTEM holds a `FORBIDDEN` right; nobody but SYSTEM and
+/// Administrators may rewrite the list; and those two keep `WAY_BACK`, so a list that shuts the
+/// parent out is put right like one that lets a child in. Anything unreadable is not intact, so it
+/// gets re-applied.
 pub fn lock_intact(dacl: &str) -> bool {
     let Some(start) = dacl.find("D:") else {
         return false;
@@ -151,7 +168,7 @@ pub fn lock_intact(dacl: &str) -> bool {
         return false;
     };
 
-    let mut system_ok = false;
+    let (mut system_ok, mut admins_ok) = (false, false);
     for piece in body[open..].split(')').filter(|p| !p.is_empty()) {
         let Some(ace) = piece.strip_prefix('(') else {
             return false;
@@ -166,19 +183,29 @@ pub fn lock_intact(dacl: &str) -> bool {
         let Some(mask) = rights(rights_field) else {
             return false;
         };
+        let has_way_back = mask & WAY_BACK == WAY_BACK;
         if is_system(sid) {
-            if mask & SYSTEM_NEEDS == SYSTEM_NEEDS {
-                system_ok = true;
-            }
-        } else if mask & FORBIDDEN != 0 {
+            system_ok |= has_way_back;
+            continue;
+        }
+        if mask & FORBIDDEN != 0 {
+            return false;
+        }
+        if is_administrators(sid) {
+            admins_ok |= has_way_back;
+        } else if mask & WRITE_DAC != 0 {
             return false;
         }
     }
-    system_ok
+    system_ok && admins_ok
 }
 
 fn is_system(sid: &str) -> bool {
     sid == "SY" || sid == "S-1-5-18"
+}
+
+fn is_administrators(sid: &str) -> bool {
+    sid == "BA" || sid == "S-1-5-32-544"
 }
 
 /// An SDDL rights field as a mask: hex (`0x6019d`), or two-letter codes. `None` for a code this
@@ -278,6 +305,33 @@ mod tests {
             let weak = swap(LOCKED_DACL, "(A;;CCDCLCSWRPWPDTLOCRRCWD;;;SY)", without);
             assert!(!lock_intact(&weak), "{without}");
         }
+    }
+
+    /// Administrators keep write-DAC as the parent's way back. Nobody else may hold it: whoever can
+    /// rewrite the list can give themselves stop, so a list that lets them is not locked.
+    #[test]
+    fn another_account_that_may_rewrite_the_list_is_not_locked() {
+        for sid in ["IU", "WD", "S-1-5-32-545"] {
+            let opened = format!("{LOCKED_DACL}(A;;WD;;;{sid})");
+            assert!(!lock_intact(&opened), "{sid} can rewrite the list");
+        }
+    }
+
+    /// The parent's way back is part of the lock. Without it `unlock`, `install` and `uninstall`
+    /// are all refused, so a list that drops it is put right at the next start like any other.
+    #[test]
+    fn administrators_must_keep_read_and_write_dac() {
+        for without in ["", "(A;;CCLCSWRPLOCRRC;;;BA)", "(A;;CCLCSWRPLOCRWD;;;BA)"] {
+            let shut_out = swap(LOCKED_DACL, BA_LOCKED, without);
+            assert!(!lock_intact(&shut_out), "Administrators hold {without:?}");
+        }
+    }
+
+    #[test]
+    fn the_administrators_sid_spelled_out_counts_as_administrators() {
+        assert!(lock_intact(
+            &LOCKED_DACL.replace(";;;BA)", ";;;S-1-5-32-544)")
+        ));
     }
 
     #[test]
@@ -398,16 +452,25 @@ mod tests {
     }
 
     #[test]
-    fn a_new_code_is_issued_exactly_when_none_exists_one_was_used_or_the_password_was_reset() {
+    fn install_ends_with_a_new_code_when_none_exists_or_the_password_was_reset() {
         assert!(needs_new_code(None, None, false));
         assert!(!needs_new_code(Some("h"), None, false));
         assert!(!needs_new_code(Some("h"), Some(Matched::Password), false));
-        assert!(needs_new_code(
-            Some("h"),
-            Some(Matched::RecoveryCode),
-            false
-        ));
         assert!(needs_new_code(Some("h"), None, true));
+        assert!(needs_new_code(Some("h"), Some(Matched::Password), true));
+        for reset in [false, true] {
+            assert!(
+                !needs_new_code(Some("h"), Some(Matched::RecoveryCode), reset),
+                "a used code was replaced when it was accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn only_someone_who_typed_the_password_may_keep_it() {
+        assert!(may_keep_password(Some(Matched::Password)));
+        assert!(!may_keep_password(Some(Matched::RecoveryCode)));
+        assert!(!may_keep_password(None));
     }
 
     #[test]

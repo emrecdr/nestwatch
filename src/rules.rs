@@ -1319,14 +1319,14 @@ pub enum RuleAction {
     /// this exact transition — which meant the loop couldn't move out of this file, and a fourth
     /// `budget_action` that armed a deadline would have silently inherited the notification.
     LockWarning,
-    /// Advance heads-up: this many minutes of budget remain (one of
-    /// [`crate::countdown::WARN_AT_MINS`]).
+    /// Advance heads-up: this many minutes of budget remain, as
+    /// [`crate::countdown::Countdown::observe`] announced them.
     /// Fires *before* the budget is spent, independent of `budget_action` — a Shutdown-mode day
     /// gets the same countdown as a Lock-mode one, since Windows' own dialog only appears at zero.
     TimeWarning(u32),
-    /// Advance heads-up for one limit: `mins` (one of [`crate::countdown::WARN_AT_MINS`]) are left
-    /// of `limit` before it closes the open apps it names — an app's own limit, a `*` limit, or a
-    /// group's pool.
+    /// Advance heads-up for one limit: `mins` are left of `limit`, as
+    /// [`crate::countdown::Countdown::observe`] announced them, before it closes the open apps it
+    /// names — an app's own limit, a `*` limit, or a group's pool.
     ///
     /// The PC's [`RuleAction::TimeWarning`] was the only countdown, so an app's own limit closed
     /// the app with no warning at all: the owner's son reported it. One countdown per limit rather
@@ -3137,10 +3137,9 @@ fn app_stopped_message(app: &str, reason: &StopReason, lang: Language) -> String
     }
 }
 
-/// The heads-up before a limit closes apps: `mins` (one of [`crate::countdown::WARN_AT_MINS`])
-/// are left of `limit`. Child-facing.
+/// The heads-up before a limit closes apps: `mins` are left of `limit`. Child-facing.
 ///
-/// The three thresholds keep `budget_countdown_message`'s shape, for its reasons: 5 says to save,
+/// It keeps `budget_countdown_message`'s shape, for its reasons: from 5 down it says to save,
 /// 1 is short and urgent, and the 1/5/rest split keeps the Dutch singular. A `*` limit or a group
 /// adds which open apps will close, because the name the parent gave it is not the name of the
 /// window the child is in.
@@ -3148,13 +3147,15 @@ fn limit_warning_message(limit: &WarnedLimit, mins: u32, lang: Language) -> Stri
     let n = limit.name();
     let body = match (lang, mins) {
         (Language::En, 1) => format!("{n}: 1 minute left!"),
-        (Language::En, 5) => format!("{n}: 5 minutes left today — good time to save."),
+        (Language::En, 2..=5) => format!("{n}: {mins} minutes left today — good time to save."),
         (Language::En, m) => format!("{n}: {m} minutes left today."),
         (Language::Nl, 1) => format!("{n}: nog 1 minuut!"),
-        (Language::Nl, 5) => format!("{n}: nog 5 minuten — sla je werk even op."),
+        (Language::Nl, 2..=5) => format!("{n}: nog {mins} minuten — sla je werk even op."),
         (Language::Nl, m) => format!("{n}: nog {m} minuten vandaag."),
         (Language::Tr, 1) => format!("{n}: 1 dakika kaldı!"),
-        (Language::Tr, 5) => format!("{n}: 5 dakika kaldı — işini kaydetmek için iyi bir zaman."),
+        (Language::Tr, 2..=5) => {
+            format!("{n}: {mins} dakika kaldı — işini kaydetmek için iyi bir zaman.")
+        }
         (Language::Tr, m) => format!("{n}: bugün {m} dakika kaldı."),
     };
     let closes = match limit {
@@ -3202,18 +3203,18 @@ fn shutdown_message(lang: Language) -> &'static str {
     }
 }
 
-/// What the child is told at each remaining-time threshold. `mins` is one of
-/// [`crate::countdown::WARN_AT_MINS`]; the catch-all keeps the wording sane if that list ever
-/// changes, and sidesteps pluralising "1 minute" by naming the singular case outright.
+/// What the child is told as time runs out, `mins` being what
+/// [`crate::countdown::Countdown::observe`] announced: a threshold, or fewer minutes when a limit
+/// was lowered past one. From 5 down it says to save; 1 is named outright, which keeps it singular.
 fn budget_countdown_message(mins: u32, lang: Language) -> String {
     match (lang, mins) {
         (Language::En, 1) => "1 minute of screen time left!".to_string(),
-        (Language::En, 5) => "5 minutes of screen time left — good time to save.".to_string(),
+        (Language::En, 2..=5) => format!("{mins} minutes of screen time left — good time to save."),
         (Language::En, m) => format!("{m} minutes of screen time left today."),
         // See the note in `curfew::bedtime_message`: the 1/5/rest shape survives into Dutch
         // because minuut/minuten splits where minute/minutes does.
         (Language::Nl, 1) => "Nog 1 minuut schermtijd!".to_string(),
-        (Language::Nl, 5) => "Nog 5 minuten schermtijd — sla je werk even op.".to_string(),
+        (Language::Nl, 2..=5) => format!("Nog {mins} minuten schermtijd — sla je werk even op."),
         (Language::Nl, m) => format!("Nog {m} minuten schermtijd vandaag."),
         // Turkish does NOT need the 1/5/rest split for grammar the way the note above describes
         // for Dutch: a numeral leaves the noun singular, so "1 dakika" and "20 dakika" both take
@@ -3221,8 +3222,8 @@ fn budget_countdown_message(mins: u32, lang: Language) -> String {
         // at one minute, the save-your-work hint at five — which is a style choice this language
         // shares rather than a plural rule it is forced into.
         (Language::Tr, 1) => "1 dakika ekran süren kaldı!".to_string(),
-        (Language::Tr, 5) => {
-            "5 dakika ekran süren kaldı — işini kaydetmek için iyi bir zaman.".to_string()
+        (Language::Tr, 2..=5) => {
+            format!("{mins} dakika ekran süren kaldı — işini kaydetmek için iyi bir zaman.")
         }
         (Language::Tr, m) => format!("Bugün {m} dakika ekran süren kaldı."),
     }
@@ -6129,13 +6130,13 @@ mod tests {
     }
 
     /// A parent lowering a limit while its app is closed crosses thresholds with nothing open to
-    /// warn about. The same change with the app open does warn: that contrast is what shows the
-    /// silence comes from the app being closed.
+    /// warn about. The same change with the app open does warn, of the 9 minutes it leaves: that
+    /// contrast is what shows the silence comes from the app being closed.
     #[test]
     fn a_limit_lowered_while_its_app_is_closed_says_nothing() {
         let now = Instant::now();
         let open = [proc(10, "Game.exe")];
-        for (procs, expected) in [(&[][..], at(&[])), (&open[..], at(&[("Game.exe", 15)]))] {
+        for (procs, expected) in [(&[][..], at(&[])), (&open[..], at(&[("Game.exe", 9)]))] {
             let mut e = used_app("game.exe", 10 * 60);
             e.decide(&limited("game.exe", 30), procs, tk(now, 0));
             let a = e.decide(&limited("game.exe", 20), procs, tk(now, 0));
@@ -6360,7 +6361,7 @@ mod tests {
     }
 
     /// A threshold crossed while nobody is at the PC (a parent lowering the limit while the screen
-    /// is locked) is told when they are back, not to a locked screen.
+    /// is locked) is told when they are back, not to a locked screen, with the minutes left then.
     #[test]
     fn a_warning_waits_for_somebody_at_the_pc() {
         let open = [proc(10, "Game.exe")];
@@ -6370,7 +6371,7 @@ mod tests {
         let away = e.decide(&limited("game.exe", 20), &open, tk_active(now, 0, false));
         assert_eq!(warned(&away), at(&[]), "nobody to tell");
         let back = e.decide(&limited("game.exe", 20), &open, tk(now, 0));
-        assert_eq!(warned(&back), at(&[("Game.exe", 15)]));
+        assert_eq!(warned(&back), at(&[("Game.exe", 9)]));
     }
 
     /// More time for an app re-arms its warnings, as a grant re-arms the PC's: the child is told
@@ -6513,6 +6514,21 @@ mod tests {
             e.decide(&rules, &open, tk(now, 0));
             let a = e.decide(&rules, &open, tk_ahead(now, coming.clone(), true));
             assert_eq!(warned(&a), expected, "coming {coming:?}");
+        }
+    }
+
+    /// A routine, or an edit, can lower a limit to just above what is already used. The warning
+    /// then gives the minutes there are, not the threshold it passed: "15 minutes left" with 6 to
+    /// go is a promise the limit breaks.
+    #[test]
+    fn a_limit_lowered_mid_day_is_announced_with_the_minutes_it_leaves() {
+        let procs = [proc(10, "Game.exe")];
+        for (used_mins, left) in [(23, 6), (27, 2)] {
+            let mut e = used_app("game.exe", used_mins * 60);
+            let before = warned_over(&mut e, &limited("game.exe", 60), &procs, 1);
+            assert_eq!(before, at(&[]), "well inside the usual limit");
+            let after = warned_over(&mut e, &limited("game.exe", 30), &procs, 1);
+            assert_eq!(after, at(&[("Game.exe", left)]));
         }
     }
 
@@ -6973,6 +6989,29 @@ mod tests {
                 );
                 assert!(!msg.is_empty(), "{lang:?} must have a string for {m}");
             }
+        }
+    }
+
+    /// A limit lowered past a threshold announces the minutes there are, so every number can be
+    /// said: 2 to 5 as 5 is, with the advice to save, and more than 5 as 15 is.
+    #[test]
+    fn minutes_between_the_thresholds_are_worded_like_the_threshold_above_them() {
+        let app = WarnedLimit::App {
+            app: "Roblox.exe".into(),
+            limit_mins: 60,
+        };
+        for lang in Language::ALL {
+            let budget = |m| budget_countdown_message(m, lang);
+            let limit = |m| limit_warning_message(&app, m, lang);
+            for (few, some, fifteen) in [
+                (budget(2), budget(6), budget(15)),
+                (limit(2), limit(6), limit(15)),
+            ] {
+                assert_eq!(some, fifteen.replace("15", "6"), "{lang:?}");
+                assert_ne!(few, fifteen.replace("15", "2"), "{lang:?}");
+            }
+            assert_eq!(budget(2), budget(5).replace('5', "2"), "{lang:?}");
+            assert_eq!(limit(2), limit(5).replace('5', "2"), "{lang:?}");
         }
     }
 

@@ -26,6 +26,7 @@ use common::{ScratchDir, seed_tally, test_config, wait_for};
 
 /// A 60-minute "Homework" routine whose window opens `mins` minutes from now and lasts an hour.
 fn homework_in(mins: i64) -> Routine {
+    common::clear_of_the_minute();
     let start = nestwatch::clock::now() + chrono::Duration::minutes(mins);
     let hm = |t: chrono::DateTime<chrono::FixedOffset>| t.format("%H:%M").to_string();
     Routine {
@@ -96,8 +97,8 @@ async fn a_routine_that_will_start_below_todays_use_is_counted_down_to() {
     assert!(heard().is_empty(), "{:?}", heard());
 
     for (mins, said) in [
-        (14, "15 minutes of screen time left today."),
-        (4, "5 minutes of screen time left — good time to save."),
+        (14, "14 minutes of screen time left today."),
+        (4, "4 minutes of screen time left — good time to save."),
     ] {
         let before = heard().len();
         starts_in(mins);

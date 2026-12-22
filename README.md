@@ -273,8 +273,8 @@ be read on a phone while you stand at the PC. The short form is in [Quick start]
 above.
 
 Afterwards, work through **[`docs/WINDOWS-TESTING.md`](docs/WINDOWS-TESTING.md)** on the real
-machine. It opens with seven checks that take about fifteen minutes and are worth more than the
-rest of the list combined — several things here (the screen helper, the ACLs, the firewall rule,
+machine. It opens with a short list that takes about fifteen minutes and is worth more than the
+rest of the file combined — several things here (the screen helper, the ACLs, the firewall rule,
 the origin check in a real browser) can only be verified there.
 
 ### If you forget the password
@@ -305,15 +305,16 @@ depends on the other:
 Deleting `config.json` and reinstalling also gets you in, but it resets your rules: that is a
 limit of the design (see [Tamper-resistance](#tamper-resistance--and-its-limits)), not a route.
 
-A reinstall that passed the question keeps your curfew, screen-time rules, app limits, routines
-and granted extra time (`install` merges over the existing settings), and reuses the TLS
-certificate as long as it still covers the machine — so **devices you have already paired will
-not warn again**, and you do not need to re-pair them. Only the password changes — and it changes *only* the password:
-devices already signed in stay signed in. If what you want is to end someone else's access,
-sign that device out from **Signed-in devices**, or change the password from the dashboard,
-which signs every other device out — or run `install --revoke-sessions`, which sets the new
-password and signs every device out in one go. Either way, `install` tells you how many devices
-are still signed in when it finishes, so you can decide with the number in front of you.
+A reinstall that passed the question keeps your curfew, screen-time rules, app limits, routines and
+granted extra time (`install` merges over the existing settings), and reuses the TLS certificate as
+long as it still covers the machine — so **devices you have already paired will not warn again**,
+and you do not need to re-pair them. Press Enter when it asks for a new password to keep the one you
+have; typing one changes *only* the password, and devices already signed in stay signed in. If what
+you want is to end someone else's access, sign that device out from **Signed-in devices**, or change
+the password from the dashboard, which signs every other device out — or run `install
+--revoke-sessions`, which sets the new password and signs every device out in one go. Either way,
+`install` tells you how many devices are still signed in when it finishes, so you can decide with
+the number in front of you.
 
 Two things worth knowing before you need this. Both ways back require being **at the PC, with an
 administrator account** — so neither is something you can do from a hotel. And you will type this
@@ -369,7 +370,8 @@ nestwatch.exe remote-setup # print a script that enables remote admin (--off to 
   the auto-start, auto-restart LocalSystem service `HostHealthService`, locked (see
   [Tamper-resistance](#tamper-resistance--and-its-limits)). Re-running it updates in place and
   preserves your port, curfew, and rules; over an existing setup it first asks for your current
-  password or recovery code.
+  password or recovery code. After the password, Enter keeps it; after the recovery code you choose
+  a new one.
 - `uninstall` removes **everything** `install` put on the machine: the service, the firewall rule,
   the binary directory, and any resident helper still running in a signed-in session (which holds
   the binary open, and was why an uninstall used to leave it behind). It then **checks** that each
@@ -377,7 +379,8 @@ nestwatch.exe remote-setup # print a script that enables remote admin (--off to 
   removal — you should never walk away believing the controls are gone while a service is still
   running. Your settings, certificate and history stay unless you add `--purge`, which is
   irreversible: it deletes the whole data directory, including every day of recorded screen
-  time, the pending time requests and the certificate your devices already trust.
+  time, the pending time requests, the certificate your devices already trust, and your password and
+  recovery code.
 - **Upgrading from a build older than this one: re-run `install` once.** What stops a time-zone
   change from resetting the day's screen time (or moving the curfew window) is recorded *at install
   time* — both the UTC offset and, since this version, **which time zone the machine is in**. An
@@ -485,9 +488,8 @@ here changes it.
 `svclock.rs` (264 lines), reads, sets and lifts the service's own permission list; `service.rs`
 puts that lock back each time the service starts; and Windows-only parts of `install`, `uninstall`,
 `unlock` and `doctor` call it. Which permissions the lock keeps, and the check that reads them
-back, live in `protection.rs`, which builds and is tested on every platform. The lock has never
-run on a Windows PC. §H16 of the checklist is the one to run first, because it changes what an
-administrator, you included, can do to the service, and it checks both ways back in.
+back, live in `protection.rs`, which builds and is tested on every platform. §H16 of the checklist
+covers it, and was run on a Windows PC after the release: reported working on 2026-12-22.
 
 **`v0.12.0` adds no Windows-only code, nor do `v0.12.1` and `v0.13.0`, and `v0.12.0` leans harder on
 what `v0.11.0` added.** Measured with `git diff v0.11.1..v0.12.0` rather than asserted: of the 3,384
@@ -500,14 +502,14 @@ the PC, because it is also how the service keeps the day's running time that a l
 starts from. It has never run on a Windows PC; §D2b, §H12 and §H14 of the checklist are where to
 start.
 
-**Tiers 1 and 2 are green and tier 3 is unrun**, as it has been for every release from `v0.5.0` on:
-section H of the checklist carries 100 items across §H1–§H17, words on app groups brought seven more
-in §D2b, the owner check among them, and none has been executed on a Windows machine. No box
-anywhere in that file has ever been ticked in a commit. That is stated here rather than only in the
-changelog, because tier 3 is the tier the sentence above says every serious bug has lived in, and a
-reader deciding whether to install this is entitled to know which tier the newest features sit in.
-Which features those items cover, and what each release added, is told in section H of
-[`docs/WINDOWS-TESTING.md`](docs/WINDOWS-TESTING.md).
+**Tiers 1 and 2 are green and tier 3 is almost all unrun**, as it has been for every release from
+`v0.5.0` on: section H of the checklist carries 100 items across §H1–§H17, words on app groups
+brought seven more in §D2b, the owner check among them, and only §H16, the service lock, has been
+reported run on a Windows machine. No box anywhere in that file has ever been ticked in a commit.
+That is stated here rather than only in the changelog, because tier 3 is the tier the sentence above
+says every serious bug has lived in, and a reader deciding whether to install this is entitled to
+know which tier the newest features sit in. Which features those items cover, and what each release
+added, is told in section H of [`docs/WINDOWS-TESTING.md`](docs/WINDOWS-TESTING.md).
 
 Design problems that are known, judged real, and deliberately not scheduled are written down in
 [`docs/OPEN-FINDINGS.md`](docs/OPEN-FINDINGS.md), along with the things reviews suggested that were
