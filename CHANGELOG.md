@@ -7,7 +7,7 @@ A released entry is normally left alone; `git` holds what it said. The one excep
 replaces, because a reader meeting it under a released heading has no way to know a later entry
 retracts it. `0.6.0`'s integration note is the first and so far only case.
 
-## [Unreleased]
+## [0.14.2] — 2026-12-22
 
 ### Changed
 
@@ -17,6 +17,7 @@ retracts it. `0.6.0`'s integration note is the first and so far only case.
   and the note on how app names match is given once instead of twice.
 - **Small buttons are taller on a touch screen**, so +15 is harder to miss for +60, and **Kill** and
   ✕ are easier to hit on purpose.
+- Libraries updated to their latest patch releases, the one that serves HTTPS among them.
 
 ### Fixed
 

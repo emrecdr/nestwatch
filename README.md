@@ -457,33 +457,35 @@ warns if the compiler and the pin disagree).
    verified on an actual machine**: see [`docs/WINDOWS-TESTING.md`](docs/WINDOWS-TESTING.md).
    Every serious bug this project has had lived in this tier.
 
-**Where the current release stands.** `v0.14.1` (2026-12-22) is the newest published release. It
-lets you keep your password with Enter when you update, replaces a recovery code the moment it is
-used, finishes an interrupted `install --forgot-password`, and has the service put its lock back in
-two more cases; a warning now says the minutes there are. `v0.14.0` (2026-12-17) shows what he does
-on the PC by day, week and month on a new **Activity** card, which replaces the Screen time card. It
-locks the service, so a child who is a Windows administrator cannot simply stop or remove it, and
-asks for your dashboard password, or the one-time recovery code `install` prints, before an existing
-setup is changed or removed; `install --forgot-password` is the way back with neither. And an app's
-own limit, a `*` limit and a group now warn at 15, 5 and 1 minutes before they close an app.
-`v0.13.0` (2026-12-01) gave one app or one group extra time for today only, from its row on the
-Today card: your saved limit is not changed, and at midnight the usual one is back by itself.
-`v0.12.1` (2026-11-18) stopped an injected `<style>` element applying on the dashboard and published
-the certificate-renewal threshold the phone app warns at; the rest is `v0.12.0`'s, of the same day.
-A name in the blocklist or a per-app limit can now reach every match: `*roblox*` covers every
-program with Roblox in its name and every browser page that has it, while a name without a `*` is
-still one program, and the line under each name shows what it reaches. A limit set after the play
-counts the play, and saving one that is already used up asks first. A scheduled routine that will
-start below what has been used is counted down to; pausing the rules past midnight no longer locks
-the PC the next morning; undoing a later bedtime keeps its warning; `doctor` no longer calls the
-clock anchored when it is not; and the screen-time report no longer pays for all of history.
-`v0.11.1` moved a password-hashing library past an advisory. `v0.11.0` gave app groups words, so one
-limit covers a game in its app and in the browser, asked before lowering today's limit below what
-has been used, showed wrong passwords on *Refused today*, and counted the PC as one device to the
-password lockout. `v0.10.0` gave the practice gate to the integration rather than to your daily
-limit; `v0.8.0` is the one that lets this PC ask an integration what your child has done — the
-second of the two exceptions named at the top of this file, under **Check from this PC** on the
-Integrations card, and nothing here changes it.
+**Where the current release stands.** `v0.14.2` (2026-12-22) is the newest published release. It
+counts a video nobody touches toward a limit on its page, makes faint and coloured text readable in
+both themes, and puts waiting requests and *Today's screen time* at the top of the dashboard.
+`v0.14.1`, of the same day, lets you keep your password with Enter when you update, replaces a
+recovery code the moment it is used, finishes an interrupted `install --forgot-password`, and has
+the service put its lock back in two more cases; a warning now says the minutes there are. `v0.14.0`
+(2026-12-17) shows what he does on the PC by day, week and month on a new **Activity** card, which
+replaces the Screen time card. It locks the service, so a child who is a Windows administrator
+cannot simply stop or remove it, and asks for your dashboard password, or the one-time recovery code
+`install` prints, before an existing setup is changed or removed; `install --forgot-password` is the
+way back with neither. And an app's own limit, a `*` limit and a group now warn at 15, 5 and 1
+minutes before they close an app. `v0.13.0` (2026-12-01) gave one app or one group extra time for
+today only, from its row on the Today card: your saved limit is not changed, and at midnight the
+usual one is back by itself. `v0.12.1` (2026-11-18) stopped an injected `<style>` element applying
+on the dashboard and published the certificate-renewal threshold the phone app warns at; the rest is
+`v0.12.0`'s, of the same day. A name in the blocklist or a per-app limit can now reach every match:
+`*roblox*` covers every program with Roblox in its name and every browser page that has it, while a
+name without a `*` is still one program, and the line under each name shows what it reaches. A limit
+set after the play counts the play, and saving one that is already used up asks first. A scheduled
+routine that will start below what has been used is counted down to; pausing the rules past midnight
+no longer locks the PC the next morning; undoing a later bedtime keeps its warning; `doctor` no
+longer calls the clock anchored when it is not; and the screen-time report no longer pays for all of
+history. `v0.11.1` moved a password-hashing library past an advisory. `v0.11.0` gave app groups
+words, so one limit covers a game in its app and in the browser, asked before lowering today's limit
+below what has been used, showed wrong passwords on *Refused today*, and counted the PC as one
+device to the password lockout. `v0.10.0` gave the practice gate to the integration rather than to
+your daily limit; `v0.8.0` is the one that lets this PC ask an integration what your child has done
+— the second of the two exceptions named at the top of this file, under **Check from this PC** on
+the Integrations card, and nothing here changes it.
 
 **`v0.14.0` adds Windows-only code, the first since `v0.11.0`.** Measured with `git diff
 v0.13.0..v0.14.0` rather than asserted: a new module that compiles only on Windows, `svclock.rs`
@@ -493,7 +495,9 @@ back each time the service starts; and Windows-only parts of `install`, `uninsta
 `protection.rs`, which builds and is tested on every platform. §H16 of the checklist covers it, and
 was run on a Windows PC after the release: reported working on 2026-12-22. `v0.14.1` adds no
 Windows-only code, but changes what three of that section's items check, so they are worth doing
-again.
+again. `v0.14.2` changes one module that compiles only on Windows, `watcher.rs`: which of its timers
+stop for an absent user is now decided in `foreground.rs`, which is tested on every platform. §H18
+covers it on the PC.
 
 **`v0.12.0` adds no Windows-only code, nor do `v0.12.1` and `v0.13.0`, and `v0.12.0` leans harder on
 what `v0.11.0` added.** Measured with `git diff v0.11.1..v0.12.0` rather than asserted: of the 3,384
