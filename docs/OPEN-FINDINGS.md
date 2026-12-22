@@ -74,7 +74,7 @@ before the date on this line: this one bounds only how long ago every entry was 
 
 ## Release state
 
-**`v0.14.0`, published 2026-12-17.** Everything below is open against a release that is on the
+**`v0.14.1`, published 2026-12-22.** Everything below is open against a release that is on the
 download page, not against unreleased work — which is what makes the list worth keeping honest
 rather than tidy.
 
@@ -86,14 +86,20 @@ binary attestation.
 What it was **not** verified by: running on the machine it is for. Section H of
 [WINDOWS-TESTING.md](WINDOWS-TESTING.md) carries 100 items across §H1–§H17, 0.11.0's words on app
 groups brought seven more in §D2b, and of all those only §H16, the service lock, has been reported
-run on Windows (2026-12-22, as a whole, after the release). Which features they cover and what each
-release added is told once, in that section's preamble, rather than repeated here. Worth stating
-exactly: **no commit in this repository's history has ever recorded a ticked item in that file**, in
-any section, so all 278 boxes it carries are still open. The three gates that were green when it
-shipped are the same three that were green when `install` failed on real hardware and again when
+run on Windows (2026-12-22, as a whole, on 0.14.0). Which features they cover and what each release
+added is told once, in that section's preamble, rather than repeated here. Worth stating exactly:
+**no commit in this repository's history has ever recorded a ticked item in that file**, in any
+section, so all 278 boxes it carries are still open. The three gates that were green when it shipped
+are the same three that were green when `install` failed on real hardware and again when
 `remove_file` turned out not to be exclusive. That is not an argument for distrusting them; it is
 the reason the section below exists and the reason the checklist is the only method here with a
 track record.
+
+**0.14.1 adds no Windows-only code.** Measured with `git diff v0.14.0..HEAD`: of the lines added
+under `src/`, none is in a module that compiles only on Windows or in a `#[cfg(windows)]` item of a
+shared file. What reaches the PC is `install`'s questions and the order it replaces a recovery code
+in, the check in `protection.rs` that decides whether the service puts its lock back, and the
+minutes a warning names. §H16 says which of its items to do again.
 
 **0.14.0 adds Windows-only code, the first since 0.11.0.** Measured with `git diff v0.13.0..HEAD`:
 a new module that compiles only on Windows, `svclock.rs` (264 lines), reads, sets and lifts the

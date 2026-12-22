@@ -804,13 +804,14 @@ check §0 first. Background: [REMOTE-UPDATE.md](REMOTE-UPDATE.md).
 
 ## H. New in 0.5.0 through 0.12.0, and since — only §H16 has run on Windows
 
-**Thirteen releases have now shipped with every item in this section still unchecked** — `v0.5.0`
+**Fourteen releases have now shipped with every item in this section still unchecked** — `v0.5.0`
 and `v0.5.1` on 2026-08-31, `v0.6.0`, `v0.7.0`, `v0.8.0`, `v0.9.0` on 2026-09-11, `v0.10.0` on
 2026-10-04, `v0.11.0` on 2026-10-22, `v0.11.1` on 2026-10-23, which changed a dependency and no code
 of its own, so added nothing here, `v0.12.0` and `v0.12.1` on 2026-11-18, the second adding nothing
-here either, `v0.13.0` on 2026-12-01, which added §H14, and `v0.14.0` on 2026-12-17, which added
+here either, `v0.13.0` on 2026-12-01, which added §H14, `v0.14.0` on 2026-12-17, which added
 §H15–§H17 and is the first since `v0.11.0` to add Windows-only code, the service lock that §H16
-covers. That is a deliberate decision rather than an oversight, and it is recorded in each release
+covers, and `v0.14.1` on 2026-12-22, which changed the code behind three of §H16's items and added
+no items. That is a deliberate decision rather than an oversight, and it is recorded in each release
 commit as well as here: the binary is on the download page and, §H16 apart, the behaviour below has
 never executed on the platform it was written for.
 
@@ -1328,9 +1329,9 @@ before it changes or removes an existing setup. `nestwatch unlock` lifts the loc
 it back whenever it starts. Tested off Windows as far as a machine without services allows
 (`src/protection.rs`, `tests/cli.rs`).
 
-**Run on the PC after 0.14.0, and reported working on 2026-12-22.** The report was for the section as
-a whole, so its boxes stay open. Three items have changed since and are worth doing again with the
-next build: the upgrade, the recovery code and `--forgot-password`.
+**Run on the PC after 0.14.0, and reported working on 2026-12-22.** The report was for the section
+as a whole, so its boxes stay open. Three items have changed since and are worth doing again with
+0.14.1: the upgrade, the recovery code and `--forgot-password`.
 
 - [ ] **A fresh install locks the service and prints a recovery code.** If an older version is
       installed, run `sc sdshow HostHealthService` first and keep the output; then install, and
