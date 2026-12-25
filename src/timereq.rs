@@ -6,6 +6,12 @@
 //! folds by `id` to the latest status. This reuses the proven append-only store and, unlike an
 //! in-memory queue, survives the auto-restarting service so a pending request isn't lost on a
 //! reboot.
+//!
+//! **A request is for the day it was made on.** Approving one pays into today's budget and extra
+//! minutes end at midnight, so an unanswered request has nothing left to ask for once its day is
+//! over. Two layers hold that, and the first does not depend on the second: every reader here
+//! ignores a request from another day, and [`run_cleanup`] deletes the rows of earlier ones, the
+//! child's own words with them.
 
 use std::net::IpAddr;
 use std::path::PathBuf;
@@ -13,6 +19,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use chrono::{DateTime, FixedOffset};
 use serde::Serialize;
 use serde_json::json;
 
@@ -92,12 +99,12 @@ impl TimeRequests {
     }
 
     /// Append a new request. Returns its id, or `None` if the pending cap is reached (so the
-    /// caller can respond identically either way and never leak queue state to the child).
-    pub fn submit(&self, minutes: u32, reason: &str) -> Option<String> {
+    /// caller can tell the child it was not sent).
+    pub fn submit(&self, minutes: u32, reason: &str, now: DateTime<FixedOffset>) -> Option<String> {
         // Held across the cap check and the append, so concurrent submits can't all observe the
         // queue as under the cap and all land.
         let _gate = self.gate();
-        if self.pending().len() >= MAX_PENDING {
+        if self.pending(now).len() >= MAX_PENDING {
             return None;
         }
         let n = self.counter.fetch_add(1, Ordering::Relaxed);
@@ -110,9 +117,9 @@ impl TimeRequests {
         Some(id)
     }
 
-    /// The still-pending requests, newest first. Folds the event log by `id`: since events come
+    /// Today's still-pending requests, newest first. Folds the event log by `id`: since events come
     /// back newest-first, the first one seen for an id is its latest status.
-    pub fn pending(&self) -> Vec<PendingRequest> {
+    pub fn pending(&self, now: DateTime<FixedOffset>) -> Vec<PendingRequest> {
         let mut seen = std::collections::BTreeSet::new();
         let mut out = Vec::new();
         for e in self.log.recent(usize::MAX) {
@@ -122,7 +129,7 @@ impl TimeRequests {
             if !seen.insert(id.to_string()) {
                 continue; // already have this id's latest status
             }
-            if e.get("event").and_then(|v| v.as_str()) == Some("requested") {
+            if made_today(&e, now) {
                 out.push(PendingRequest {
                     id: id.to_string(),
                     ts: e
@@ -155,12 +162,13 @@ impl TimeRequests {
     /// one newest-first pass: the first `requested` event encountered is the newest submission
     /// (nothing submitted later can appear further down a newest-first list), and the first event
     /// carrying that id is its current status.
-    pub fn latest(&self) -> Option<LatestRequest> {
+    ///
+    /// `None` once the day is over, answered or not: yesterday's *no* says nothing about today.
+    pub fn latest(&self, now: DateTime<FixedOffset>) -> Option<LatestRequest> {
         let events = self.log.recent(usize::MAX);
-        let newest_submission = events.iter().find(|e| {
-            e.get("event").and_then(|v| v.as_str()) == Some("requested")
-                && e.get("id").and_then(|v| v.as_str()).is_some()
-        })?;
+        let newest_submission = events
+            .iter()
+            .find(|e| made_today(e, now) && e.get("id").and_then(|v| v.as_str()).is_some())?;
         let id = newest_submission.get("id")?.as_str()?;
         let minutes = newest_submission
             .get("minutes")
@@ -185,17 +193,76 @@ impl TimeRequests {
     }
 
     /// Approve (`true`) or deny (`false`) a pending request. Returns the resolved request (so the
-    /// caller knows how many minutes to grant), or `None` if the id isn't currently pending.
-    pub fn resolve(&self, id: &str, approve: bool) -> Option<PendingRequest> {
+    /// caller knows how many minutes to grant), or `None` if the id isn't currently pending — which
+    /// a request from another day never is.
+    pub fn resolve(
+        &self,
+        id: &str,
+        approve: bool,
+        now: DateTime<FixedOffset>,
+    ) -> Option<PendingRequest> {
         // Held across find → append so one request resolves exactly once. Otherwise every
         // concurrent approval sees it as pending and the caller grants the minutes each time.
         let _gate = self.gate();
-        let req = self.pending().into_iter().find(|r| r.id == id)?;
+        let req = self.pending(now).into_iter().find(|r| r.id == id)?;
         self.log.record(
             if approve { "approved" } else { "denied" },
             json!({ "id": id }),
         );
         Some(req)
+    }
+
+    /// Delete every row from before today, answered or not. Returns how many went.
+    ///
+    /// Rows dated *after* today stay. A PC whose clock starts years behind believes in a day long
+    /// gone until it has been set, and must not delete what the child asked this afternoon.
+    pub fn forget_before_today(&self, now: DateTime<FixedOffset>) -> std::io::Result<usize> {
+        let _gate = self.gate();
+        let today = now.date_naive();
+        self.log
+            .retain(|e| crate::jsonl::day_of(e, *now.offset()).is_some_and(|day| day >= today))
+    }
+}
+
+/// Whether `event` is a request made on the day `now` falls on.
+fn made_today(event: &serde_json::Value, now: DateTime<FixedOffset>) -> bool {
+    event.get("event").and_then(|v| v.as_str()) == Some("requested")
+        && crate::jsonl::day_of(event, *now.offset()) == Some(now.date_naive())
+}
+
+/// How often [`run_cleanup`] looks whether the day has turned.
+const CLEANUP_TICK: Duration = Duration::from_secs(60);
+
+/// Delete earlier days' requests: once when the service starts, then once after each midnight.
+///
+/// Its own loop because the two that already watch the day are the enforcers, and neither has any
+/// other reason to know this queue exists. Between midnights a tick is one comparison. A day counts
+/// as done only once the delete has succeeded, so a file that could not be written is tried again a
+/// minute later; meanwhile the readers above already ignore what is in it.
+pub async fn run_cleanup(state: crate::state::AppState) {
+    let mut ticker = tokio::time::interval(CLEANUP_TICK);
+    // See the note in `rules`: without this a resume from sleep replays every missed tick.
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut done = None;
+    loop {
+        ticker.tick().await;
+        let now = crate::clock::now();
+        let today = Some(now.date_naive());
+        if done == today {
+            continue;
+        }
+        let requests = state.time_requests.clone();
+        match tokio::task::spawn_blocking(move || requests.forget_before_today(now)).await {
+            Ok(Ok(dropped)) => {
+                done = today;
+                if dropped > 0 {
+                    // An open dashboard may still be showing one of them.
+                    crate::api::notify(&state, "requests");
+                }
+            }
+            Ok(Err(e)) => tracing::warn!(error = %e, "could not delete old time requests"),
+            Err(e) => tracing::warn!(error = %e, "deleting old time requests panicked"),
+        }
     }
 }
 
@@ -248,10 +315,150 @@ impl Default for SubmitLimiter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clock::now;
 
     fn scratch(tag: &str) -> (TimeRequests, crate::testutil::ScratchDir) {
         let dir = crate::testutil::ScratchDir::new(&format!("timereq-{tag}"));
         (TimeRequests::new(dir.join("time_requests.jsonl")), dir)
+    }
+
+    /// A moment on the wall clock of a home one hour ahead of UTC, as `clock::now` gives it.
+    fn at(local: &str) -> DateTime<FixedOffset> {
+        DateTime::parse_from_rfc3339(&format!("{local}+01:00")).unwrap()
+    }
+
+    /// A queue whose file already holds these rows: `(utc, event, id, reason)`.
+    fn holding(
+        tag: &str,
+        rows: &[(&str, &str, &str, &str)],
+    ) -> (TimeRequests, PathBuf, crate::testutil::ScratchDir) {
+        let dir = crate::testutil::ScratchDir::new(&format!("timereq-{tag}"));
+        let path = dir.join("time_requests.jsonl");
+        let lines: String = rows
+            .iter()
+            .map(|(ts, event, id, reason)| {
+                let row = json!({
+                    "ts": ts, "event": event, "id": id, "minutes": 30, "reason": reason,
+                });
+                format!("{row}\n")
+            })
+            .collect();
+        std::fs::write(&path, lines).unwrap();
+        (TimeRequests::new(path.clone()), path, dir)
+    }
+
+    fn ids(requests: &[PendingRequest]) -> Vec<&str> {
+        requests.iter().map(|r| r.id.as_str()).collect()
+    }
+
+    /// A request waits until the end of the day it was made on, by the home's clock and not UTC's:
+    /// both rows below are the 24th in UTC, and the second is already Christmas Day at home.
+    #[test]
+    fn a_request_waits_until_midnight_at_home_and_no_longer() {
+        let (q, _path, _dir) = holding(
+            "midnight",
+            &[
+                ("2026-12-24T22:59:59.999Z", "requested", "late", ""),
+                ("2026-12-24T23:00:00.000Z", "requested", "early", ""),
+            ],
+        );
+        assert_eq!(ids(&q.pending(at("2026-12-24T23:59:59"))), ["late"]);
+        assert_eq!(ids(&q.pending(at("2026-12-25T00:00:00"))), ["early"]);
+        assert_eq!(ids(&q.pending(at("2026-12-25T23:59:59"))), ["early"]);
+        assert!(q.pending(at("2026-12-26T00:00:00")).is_empty());
+    }
+
+    /// Approving pays into *today*, so a request from another day must not be there to approve.
+    #[test]
+    fn yesterdays_request_cannot_be_answered_today() {
+        let (q, _path, _dir) = holding(
+            "answer-late",
+            &[("2026-12-24T18:00:00.000Z", "requested", "old", "")],
+        );
+        let today = at("2026-12-25T10:00:00");
+        assert!(q.resolve("old", true, today).is_none(), "no minutes to pay");
+        assert!(q.resolve("old", false, today).is_none());
+        assert!(
+            q.resolve("old", true, at("2026-12-24T20:00:00")).is_some(),
+            "on its own day it is an ordinary request"
+        );
+    }
+
+    /// Unanswered requests used to fill the queue for good, and every later one was dropped.
+    #[test]
+    fn yesterdays_requests_do_not_take_up_todays_places() {
+        let rows: Vec<_> = ["a", "b", "c", "d", "e"]
+            .map(|id| ("2025-12-24T18:00:00.000Z", "requested", id, ""))
+            .to_vec();
+        assert_eq!(rows.len(), MAX_PENDING, "the queue starts full of old ones");
+        let (q, _path, _dir) = holding("full-of-old", &rows);
+        let id = q.submit(20, "today", now()).expect("room for today's");
+        assert_eq!(ids(&q.pending(now())), [id.as_str()]);
+    }
+
+    /// The child's page answers for today. Yesterday's no is not an answer to anything any more.
+    #[test]
+    fn the_childs_page_forgets_yesterdays_answer() {
+        let (q, _path, _dir) = holding(
+            "old-answer",
+            &[
+                ("2026-12-24T18:00:00.000Z", "requested", "old", ""),
+                ("2026-12-24T18:05:00.000Z", "denied", "old", ""),
+            ],
+        );
+        assert_eq!(
+            q.latest(at("2026-12-24T23:00:00")).map(|r| r.state),
+            Some("denied".into())
+        );
+        assert_eq!(q.latest(at("2026-12-25T00:00:00")), None);
+    }
+
+    /// Deleted, not only hidden: the words a child typed do not stay on the disk, in the live file
+    /// or in the copy rotation kept.
+    #[test]
+    fn earlier_days_are_deleted_with_what_the_child_wrote() {
+        let (q, path, _dir) = holding(
+            "forget",
+            &[
+                ("2025-12-24T18:00:00.000Z", "requested", "old", "a year ago"),
+                ("2025-12-24T18:05:00.000Z", "denied", "old", ""),
+                (
+                    "2026-12-25T09:00:00.000Z",
+                    "requested",
+                    "new",
+                    "this morning",
+                ),
+            ],
+        );
+        let rotated = path.with_extension("jsonl.1");
+        std::fs::write(&rotated, "{\"reason\":\"older still\"}\n").unwrap();
+
+        let dropped = q.forget_before_today(at("2026-12-25T12:00:00")).unwrap();
+
+        assert_eq!(dropped, 2);
+        let left = std::fs::read_to_string(&path).unwrap();
+        assert!(!left.contains("a year ago"), "{left}");
+        assert!(left.contains("this morning"), "{left}");
+        assert!(!rotated.exists(), "the rotated copy holds only older rows");
+        assert_eq!(ids(&q.pending(at("2026-12-25T12:00:00"))), ["new"]);
+        assert_eq!(
+            q.forget_before_today(at("2026-12-25T12:01:00")).unwrap(),
+            0,
+            "nothing left to delete"
+        );
+    }
+
+    /// A PC that starts with its clock years behind must not delete what was asked today: only rows
+    /// from *before* the day it believes in go.
+    #[test]
+    fn a_clock_running_behind_deletes_nothing() {
+        let (q, path, _dir) = holding(
+            "clock-behind",
+            &[("2026-12-25T09:00:00.000Z", "requested", "new", "today")],
+        );
+        assert_eq!(q.forget_before_today(at("2020-01-01T00:05:00")).unwrap(), 0);
+        assert!(std::fs::read_to_string(&path).unwrap().contains("today"));
+        assert_eq!(ids(&q.pending(at("2026-12-25T10:00:00"))), ["new"]);
     }
 
     /// Regression: a parent double-tapping Approve must grant the minutes once.
@@ -267,7 +474,7 @@ mod tests {
         let (q, _dir) = scratch("approve");
         let q = Arc::new(q);
         for round in 0..30 {
-            let id = q.submit(30, "homework").unwrap();
+            let id = q.submit(30, "homework", now()).unwrap();
             let wins = Arc::new(AtomicUsize::new(0));
             let start = Arc::new(std::sync::Barrier::new(6));
             std::thread::scope(|s| {
@@ -276,7 +483,7 @@ mod tests {
                     let (w, b) = (wins.clone(), start.clone());
                     s.spawn(move || {
                         b.wait(); // maximize overlap
-                        if q.resolve(&id, true).is_some() {
+                        if q.resolve(&id, true, now()).is_some() {
                             w.fetch_add(1, Ordering::SeqCst);
                         }
                     });
@@ -303,11 +510,11 @@ mod tests {
                 let (q, b) = (q.clone(), start.clone());
                 s.spawn(move || {
                     b.wait();
-                    let _ = q.submit(10, "x");
+                    let _ = q.submit(10, "x", now());
                 });
             }
         });
-        assert_eq!(q.pending().len(), MAX_PENDING, "pending cap bypassed");
+        assert_eq!(q.pending(now()).len(), MAX_PENDING, "pending cap bypassed");
     }
 
     #[test]
@@ -315,17 +522,20 @@ mod tests {
         let dir = crate::testutil::ScratchDir::new("timereq-roundtrip");
         let q = TimeRequests::new(dir.join("time_requests.jsonl"));
 
-        let id = q.submit(30, "homework done").unwrap();
-        let pending = q.pending();
+        let id = q.submit(30, "homework done", now()).unwrap();
+        let pending = q.pending(now());
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].minutes, 30);
         assert_eq!(pending[0].id, id);
 
-        let resolved = q.resolve(&id, true).unwrap();
+        let resolved = q.resolve(&id, true, now()).unwrap();
         assert_eq!(resolved.minutes, 30);
-        assert!(q.pending().is_empty(), "approved request no longer pending");
+        assert!(
+            q.pending(now()).is_empty(),
+            "approved request no longer pending"
+        );
 
-        assert!(q.resolve(&id, true).is_none(), "already resolved");
+        assert!(q.resolve(&id, true, now()).is_none(), "already resolved");
     }
 
     /// The child's page answers "what happened to what I asked for", so every state it can show
@@ -333,20 +543,20 @@ mod tests {
     #[test]
     fn latest_reports_each_outcome_to_the_child() {
         let (q, _dir) = scratch("latest-outcomes");
-        assert_eq!(q.latest(), None, "nothing asked for yet");
+        assert_eq!(q.latest(now()), None, "nothing asked for yet");
 
-        let id = q.submit(20, "homework done").expect("submit");
+        let id = q.submit(20, "homework done", now()).expect("submit");
         assert_eq!(
-            q.latest(),
+            q.latest(now()),
             Some(LatestRequest {
                 state: "pending".into(),
                 minutes: 20
             })
         );
 
-        q.resolve(&id, false).expect("deny");
+        q.resolve(&id, false, now()).expect("deny");
         assert_eq!(
-            q.latest(),
+            q.latest(now()),
             Some(LatestRequest {
                 state: "denied".into(),
                 minutes: 20
@@ -354,9 +564,9 @@ mod tests {
             "a denial must be visible; before this it reached the child through no channel at all"
         );
 
-        let id2 = q.submit(15, "").expect("submit again");
+        let id2 = q.submit(15, "", now()).expect("submit again");
         assert_eq!(
-            q.latest(),
+            q.latest(now()),
             Some(LatestRequest {
                 state: "pending".into(),
                 minutes: 15
@@ -364,9 +574,9 @@ mod tests {
             "a new request supersedes the old outcome"
         );
 
-        q.resolve(&id2, true).expect("approve");
+        q.resolve(&id2, true, now()).expect("approve");
         assert_eq!(
-            q.latest(),
+            q.latest(now()),
             Some(LatestRequest {
                 state: "approved".into(),
                 minutes: 15
@@ -379,13 +589,14 @@ mod tests {
     #[test]
     fn latest_follows_the_newest_submission_not_the_newest_decision() {
         let (q, _dir) = scratch("latest-ordering");
-        let older = q.submit(10, "first").expect("submit");
-        let _newer = q.submit(45, "second").expect("submit");
+        let older = q.submit(10, "first", now()).expect("submit");
+        let _newer = q.submit(45, "second", now()).expect("submit");
 
-        q.resolve(&older, true).expect("approve the older one");
+        q.resolve(&older, true, now())
+            .expect("approve the older one");
 
         assert_eq!(
-            q.latest(),
+            q.latest(now()),
             Some(LatestRequest {
                 state: "pending".into(),
                 minutes: 45
@@ -399,16 +610,16 @@ mod tests {
         let dir = crate::testutil::ScratchDir::new("timereq-cap-enforced");
         let q = TimeRequests::new(dir.join("time_requests.jsonl"));
         for _ in 0..MAX_PENDING {
-            assert!(q.submit(10, "").is_some());
+            assert!(q.submit(10, "", now()).is_some());
         }
-        assert!(q.submit(10, "").is_none(), "over the pending cap");
+        assert!(q.submit(10, "", now()).is_none(), "over the pending cap");
     }
 
     #[test]
     fn disabled_submit_is_noop() {
         let q = TimeRequests::disabled();
-        assert!(q.submit(10, "x").is_some(), "returns an id");
-        assert!(q.pending().is_empty(), "but nothing persisted");
+        assert!(q.submit(10, "x", now()).is_some(), "returns an id");
+        assert!(q.pending(now()).is_empty(), "but nothing persisted");
     }
 
     #[test]

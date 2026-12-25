@@ -144,9 +144,10 @@
 
 /* Fingers. The smallest buttons are 24px tall, which meets the WCAG minimum for a pointer and is easy
    to miss with a thumb, and a miss between +15 and +60 or on Kill is not free. A joined row (theme,
-   language) grows in height only: its neighbours share an edge and the row has to fit a phone. */
+   language) grows in height only: its neighbours share an edge and the row has to fit a phone.
+   `btn-sm` is here too, or the size above would be the smaller of the two on a phone. */
 @media (pointer: coarse) {
-  .btn-xs { --size: 2.25rem; }
+  .btn-xs, .btn-sm { --size: 2.25rem; }
   .btn-xs:not(.join-item) { min-width: 2.75rem; }
 }
 

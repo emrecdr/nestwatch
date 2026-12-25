@@ -472,7 +472,8 @@ open the door on its own.
   reads today's row from the `usage_state.json` sidecar below; kept
   in its own file so the higher-volume events in `usage.jsonl` cannot rotate the daily history
   away, whether that volume is incidental or deliberately generated),
-  `time_requests.jsonl` (the event-sourced approval queue), and `time_codes.jsonl` (issued/
+  `time_requests.jsonl` (the event-sourced approval queue; rows from before today are deleted when
+  the service starts and after each midnight, the child's written reasons with them), and `time_codes.jsonl` (issued/
   redeemed time codes). A small `usage_state.json` sidecar holds the rules enforcer's running
   daily tally so a mid-day reboot doesn't reset the budget. It is saved on the enforcer's 30-second
   tick whenever the tally changed, which **bounds what a hostile reboot can win at under half a
@@ -537,9 +538,10 @@ Four routes are reachable **without a login**, by design, so the child can act f
 (non-parent) session — they sit on the outer router, *before* `require_auth`:
 
 - `GET /ask` — the child's page: how much time they have left, plus request/redeem forms.
-- `GET /status` — the numbers behind that page. Deliberately narrow: `limited`, `budget_mins`,
-  `used_mins`, `remaining_mins` and nothing else — no blocklist, no per-app limits, no app
-  groups, no curfew window, no queue contents. A child is entitled to know their own limit; they
+- `GET /status` — what that page shows. Deliberately narrow: `limited`, `budget_mins`, `used_mins`,
+  `remaining_mins`, the page's language, the child's own last seven totals, how often the screen was
+  looked at today, and where their newest request of today stands — no blocklist, no per-app limits,
+  no app groups, no curfew window, no reasons and nothing about any other request. A child is entitled to know their own limit; they
   are not entitled to a map of the rules to plan around. Rate-limited (30/min/IP) because each
   call reads a file on the shared blocking pool. There's a test asserting the response contains
   none of the rule fields.
@@ -562,10 +564,12 @@ on every axis:
   two — the product it permits is megabytes of parsing per minute from a caller who has not signed
   in. 8 KiB is derived from the markup rather than picked: `ask.html` caps the reason at 200
   characters and the code at 12, so the largest honest body is about 1.2 KiB in the worst encoding.
-- **Request is powerless on its own**: `POST /time-request` only *enqueues a request* (always
-  answering `{ok:true}`, leaking no queue state). No screen time is granted until the **parent
+- **Request is powerless on its own**: `POST /time-request` only *enqueues a request*. The
+  answer says whether it joined the queue (`queued`) and nothing else about it, so a child whose
+  request found no room is not told it was sent. No screen time is granted until the **parent
   approves it** (`POST /api/time-requests/{id}/approve`). Input is bounded (1–240 minutes; reason
-  truncated to 200 chars; at most 5 pending requests).
+  truncated to 200 chars; at most 5 pending requests). A request ends at midnight: approving pays
+  into today, so one from another day can no longer be approved.
 
 ### Time codes (`POST /redeem-code`)
 
@@ -1063,9 +1067,10 @@ enforcer's state: locking the screen (`Win+L`) no longer earns a fresh grace per
   network, not to specific devices; the password is what gates control from there, so use a
   strong one.
 - **The child's `/ask` / `/time-request` endpoint is reachable without a login** — intentionally,
-  so the child can request time. It is LAN-gated, rate-limited (5/min/IP), input-bounded, leaks
-  no state, and grants nothing without parent approval. The residual exposure is that any LAN
-  device can add up to 5 pending request lines to the queue; the parent simply denies spam.
+  so the child can request time. It is LAN-gated, rate-limited (5/min/IP), input-bounded, says
+  only whether the request joined the queue, and grants nothing without parent approval. The residual
+  exposure is that any LAN device can add up to 5 pending request lines to the queue; the parent
+  simply denies spam, and what is left ends at midnight.
 - **The app blocklist and per-app limits are evadable by renaming.** Matching is on the process
   image name, so copying `chrome.exe` to `notes.exe` in a writable folder escapes every app rule.
   This is inherent to name-based matching from user space: matching on full path or file hash

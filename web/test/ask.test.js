@@ -132,9 +132,75 @@ test("a parent's answer is shown once: yes with the minutes, no without blame, n
   await nextPoll(page, { request: { state: "denied", minutes: 20 } });
   assert.equal(outcome.textContent, "left alone");
 
-  await nextPoll(page, { request: { state: "pending", minutes: 10 } });
+  // The same answer about a different request is a new answer.
+  await nextPoll(page, { request: { state: "approved", minutes: 10 } });
+  await nextPoll(page, { request: { state: "approved", minutes: 45 } });
+  assert.equal(outcome.textContent, "A parent said yes to 45 more minutes.");
+
+  // Midnight: the server has forgotten yesterday's request, and so does the page.
+  await nextPoll(page, { request: null });
   assert.equal(outcome.textContent, "");
   assert.equal(outcome.className, "mt-1 text-center text-sm");
+});
+
+test("a request still waiting is on the page when it is opened again", async () => {
+  // It used to show nothing, so a child who came back asked for the same thing twice.
+  const page = loadAsk(status({ request: { state: "pending", minutes: 30 } }));
+  await page.settle();
+  assert.equal(
+    page.el("outcome").textContent,
+    "You asked for 30 more minutes. Waiting for a parent to reply.",
+  );
+  assert.equal(page.el("outcome").className, "mt-1 text-center text-sm");
+});
+
+test("an answer replaces what the page said about sending", async () => {
+  // Both lines used to stay up: "waiting for a parent to reply" above "a parent said no".
+  for (const [then, said] of [
+    [{ state: "denied", minutes: 30 }, "A parent said no this time."],
+    [{ state: "approved", minutes: 30 }, "A parent said yes to 30 more minutes."],
+    [null, ""],
+  ]) {
+    const page = loadAsk({ ...status(), "/time-request": { body: { ok: true, queued: true } } });
+    await page.settle();
+    page.routes["/status"] = {
+      body: { limited: false, request: { state: "pending", minutes: 30 } },
+    };
+    page.el("minutes").value = "30";
+    await page.submit("form");
+    await page.settle();
+    assert.equal(page.el("msg").textContent, "Sent.");
+    assert.equal(
+      page.el("outcome").textContent,
+      "You asked for 30 more minutes. Waiting for a parent to reply.",
+    );
+
+    await nextPoll(page, { request: then });
+    assert.equal(page.el("outcome").textContent, said);
+    assert.equal(page.el("msg").textContent, "", "the line about sending has had its answer");
+  }
+});
+
+test("a request the PC accepted is called sent even when its reply cannot be read", async () => {
+  // The status already says it arrived. "Can't reach the server" would have the child ask again.
+  const page = loadAsk({ ...status(), "/time-request": { status: 200 } });
+  await page.settle();
+  page.el("minutes").value = "30";
+  await page.submit("form");
+  assert.equal(page.el("msg").textContent, "Sent.");
+});
+
+test("a request there was no room for is not called sent", async () => {
+  const page = loadAsk({ ...status(), "/time-request": { body: { ok: true, queued: false } } });
+  await page.settle();
+  page.el("minutes").value = "30";
+  await page.submit("form");
+  assert.equal(
+    page.el("msg").textContent,
+    "Not sent. You already have requests waiting, and a parent has to answer those first.",
+  );
+  assert.equal(page.el("msg").className, "mt-1 text-center text-sm text-error");
+  assert.equal(page.el("form").resets, 0, "what the child typed is kept for later");
 });
 
 test("the week draws measured days to scale, hatches an unmeasured one, and reads as one sentence", async () => {
@@ -214,7 +280,7 @@ test("asking for time sends the minutes and the reason, and says it was sent", a
     "/time-request": () => {
       busy = page.el("btn").disabled;
       shown = page.el("msg").textContent;
-      return { body: {} };
+      return { body: { ok: true, queued: true } };
     },
   });
   await page.settle();
@@ -236,7 +302,7 @@ test("asking for time sends the minutes and the reason, and says it was sent", a
       body: { minutes: 30, reason: "homework done" },
     },
   );
-  assert.equal(page.el("msg").textContent, "Sent — waiting for a parent to reply.");
+  assert.equal(page.el("msg").textContent, "Sent.");
   assert.equal(page.el("msg").className, "mt-1 text-center text-sm text-success");
   assert.equal(page.el("form").resets, 1);
   assert.equal(page.el("btn").disabled, false);

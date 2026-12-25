@@ -230,12 +230,7 @@ pub fn count_views(rows: &[Value], day: chrono::NaiveDate, offset: chrono::Fixed
                 .and_then(Value::as_str)
                 .is_some_and(|e| VIEW_EVENTS.contains(&e))
         })
-        .filter(|v| {
-            v.get("ts")
-                .and_then(Value::as_str)
-                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-                .is_some_and(|t| t.with_timezone(&offset).date_naive() == day)
-        })
+        .filter(|v| crate::jsonl::day_of(v, offset) == Some(day))
         .count();
     u32::try_from(n).unwrap_or(u32::MAX)
 }

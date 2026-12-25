@@ -1496,6 +1496,88 @@ async fn child_status_reports_what_happened_to_the_request() {
     }
 }
 
+/// A request that found the queue full is told so.
+///
+/// It used to answer `{"ok":true}` like any other, so the child read *Sent* and waited for an answer
+/// to a request no parent could see. The last one comes from another device, because one device may
+/// not ask often enough in a minute to find the queue full.
+#[tokio::test]
+async fn a_request_the_queue_has_no_room_for_says_so() {
+    common::clear_of_midnight();
+    let dir = ScratchDir::new("queue-full");
+    let mut state = test_state();
+    state.time_requests =
+        std::sync::Arc::new(nestwatch::timereq::TimeRequests::new(dir.join("req.jsonl")));
+    let router = build_router(state);
+    let pc = from_peer(&router, [127, 0, 0, 1]);
+    for n in 1..=5 {
+        let res = post_json(&pc, "/time-request", None, json!({ "minutes": n })).await;
+        let body = body_json(res).await;
+        assert_eq!(body, json!({ "ok": true, "queued": true }), "request {n}");
+    }
+    let phone = from_peer(&router, [192, 168, 1, 20]);
+    let res = post_json(&phone, "/time-request", None, json!({ "minutes": 6 })).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(body_json(res).await, json!({ "ok": true, "queued": false }));
+}
+
+/// Earlier days' requests leave the disk by themselves, and an open dashboard is told.
+#[tokio::test]
+async fn old_requests_are_deleted_when_the_service_starts() {
+    let dir = ScratchDir::new("requests-cleanup");
+    let path = dir.join("req.jsonl");
+    std::fs::write(
+        &path,
+        "{\"ts\":\"2025-12-24T18:00:00.000Z\",\"event\":\"requested\",\"id\":\"old\",\
+         \"minutes\":30,\"reason\":\"a year ago\"}\n",
+    )
+    .unwrap();
+    let mut state = test_state();
+    state.time_requests = std::sync::Arc::new(nestwatch::timereq::TimeRequests::new(path.clone()));
+    let mut events = state.events.subscribe();
+
+    let cleanup = tokio::spawn(nestwatch::timereq::run_cleanup(state));
+    let tag = tokio::time::timeout(std::time::Duration::from_secs(5), events.recv())
+        .await
+        .expect("an open dashboard must hear that the queue changed")
+        .expect("the channel must stay open");
+    cleanup.abort();
+
+    assert_eq!(tag, "requests");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
+}
+
+/// A restart in the middle of the day keeps what was asked that day, and tells no dashboard to read
+/// a list that has not changed.
+#[tokio::test]
+async fn todays_requests_outlive_a_restart_of_the_service() {
+    common::clear_of_midnight();
+    let dir = ScratchDir::new("requests-kept");
+    let path = dir.join("req.jsonl");
+    let mut state = test_state();
+    state.time_requests = std::sync::Arc::new(nestwatch::timereq::TimeRequests::new(path.clone()));
+    let id = state
+        .time_requests
+        .submit(30, "today", nestwatch::clock::now())
+        .expect("an empty queue has room");
+    // The rotated copy is deleted on every pass, so its going is how this knows one has been made.
+    let rotated = path.with_extension("jsonl.1");
+    std::fs::write(&rotated, "").unwrap();
+    let mut events = state.events.subscribe();
+
+    let cleanup = tokio::spawn(nestwatch::timereq::run_cleanup(state.clone()));
+    assert!(common::wait_for(|| !rotated.exists()).await, "one pass ran");
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    cleanup.abort();
+
+    let waiting = state.time_requests.pending(nestwatch::clock::now());
+    assert_eq!(waiting.iter().map(|r| &r.id).collect::<Vec<_>>(), [&id]);
+    assert!(
+        events.try_recv().is_err(),
+        "nothing changed, so nobody is told"
+    );
+}
+
 /// An error a person reads must carry the number they need, not only the verdict.
 ///
 /// `Rules::validate`'s five messages already do this ("daily limit must be <= 10080 minutes"). These

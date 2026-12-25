@@ -2198,7 +2198,7 @@ pub async fn child_status(
     // with no session, so leaving it inline parks a tokio worker on file I/O on the one route
     // anybody on the LAN can call without authenticating.
     let requests = state.time_requests.clone();
-    let request = spawn(move || requests.latest()).await?;
+    let request = spawn(move || requests.latest(crate::clock::now())).await?;
 
     // The child's own last week, and how often they were watched. Both onto the blocking pool for
     // the same reason as the two reads above, and in one hop rather than two so this handler still
@@ -2642,7 +2642,10 @@ pub struct TimeReqBody {
 
 /// `POST /time-request` — the child asks for extra minutes. **Unauthenticated** (the child
 /// isn't logged in) but LAN-gated (outer router → `require_lan_peer`) and per-IP rate-limited.
-/// Returns only `{ok:true}` regardless of accept/reject, so it leaks nothing about the queue.
+///
+/// `queued` says whether the request joined the queue. It used to answer `{ok:true}` either way, so
+/// as to say nothing about the queue, and a child whose request had been dropped read *Sent* and
+/// waited for an answer that could not come. What it gives away is that the queue is full.
 pub async fn time_request(
     State(state): State<AppState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
@@ -2654,7 +2657,8 @@ pub async fn time_request(
         .count_and_check(ip, std::time::Instant::now())?;
     require_minutes(body.minutes, MAX_REQUEST_MINUTES)?;
     let requests = state.time_requests.clone();
-    let accepted = spawn(move || requests.submit(body.minutes, &body.reason)).await?;
+    let accepted =
+        spawn(move || requests.submit(body.minutes, &body.reason, crate::clock::now())).await?;
     // Only audit a submission that actually joined the queue. Recording rejections too made
     // audit volume a function of request volume from an unauthenticated caller: once the cap is
     // full every further attempt still wrote a line, so a loop at the throttle's 5/min appended
@@ -2670,15 +2674,15 @@ pub async fn time_request(
         // that person finds out at their next minute boundary.
         notify(&state, "requests");
     }
-    Ok(Json(json!({ "ok": true })))
+    Ok(Json(json!({ "ok": true, "queued": accepted.is_some() })))
 }
 
-/// `GET /api/time-requests` → the pending requests, newest first (parent-facing).
+/// `GET /api/time-requests` → today's pending requests, newest first (parent-facing).
 pub async fn list_time_requests(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<PendingRequest>>, AppError> {
     let requests = state.time_requests.clone();
-    let pending = spawn(move || requests.pending()).await?;
+    let pending = spawn(move || requests.pending(crate::clock::now())).await?;
     Ok(Json(pending))
 }
 
@@ -2688,7 +2692,7 @@ pub async fn approve_time_request(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, AppError> {
     let requests = state.time_requests.clone();
-    let resolved = spawn(move || requests.resolve(&id, true)).await?;
+    let resolved = spawn(move || requests.resolve(&id, true, crate::clock::now())).await?;
     let Some(req) = resolved else {
         return Err(AppError::BadRequest("no such pending request".into()));
     };
@@ -2719,7 +2723,7 @@ pub async fn deny_time_request(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, AppError> {
     let requests = state.time_requests.clone();
-    let resolved = spawn(move || requests.resolve(&id, false)).await?;
+    let resolved = spawn(move || requests.resolve(&id, false, crate::clock::now())).await?;
     if resolved.is_none() {
         return Err(AppError::BadRequest("no such pending request".into()));
     }

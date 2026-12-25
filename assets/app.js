@@ -334,7 +334,6 @@ const UI = {
     couldnTReachTheService: "Couldn't reach the service, so whether anything is waiting is unknown. This is not the same as no requests — try Refresh, or check that Nestwatch is running.",
     time: "Time",
     minutes: "Minutes",
-    reason: "Reason",
     approve: "Approve",
     deny: "Deny",
     approveAddsPcTime: "Approving adds the minutes to the whole PC, not to one app. To give one app or group more time, use “More today” under it in today's screen time.",
@@ -423,6 +422,7 @@ const UI = {
     tPasswordChanged: "Password changed",
     tPasswordRequestFailed: "Password request failed",
     tRequestFailed: "Request failed",
+    tRequestNoLongerWaiting: "That request is no longer waiting",
     tRulesSaved: "Rules saved",
     tSaveRequestFailed: "Save request failed",
     tScreenshotFailed: "Screenshot failed",
@@ -701,7 +701,6 @@ const UI = {
     couldnTReachTheService: "Kon de service niet bereiken, dus of er iets wacht is onbekend. Dat is niet hetzelfde als geen verzoeken — probeer Vernieuwen, of controleer of Nestwatch draait.",
     time: "Tijd",
     minutes: "Minuten",
-    reason: "Reden",
     approve: "Goedkeuren",
     deny: "Weigeren",
     approveAddsPcTime: "Goedkeuren telt de minuten op bij de hele pc, niet bij één app. Wil je één app of groep meer tijd geven, gebruik dan “Meer vandaag” eronder bij de schermtijd van vandaag.",
@@ -790,6 +789,7 @@ const UI = {
     tPasswordChanged: "Wachtwoord gewijzigd",
     tPasswordRequestFailed: "Wachtwoordverzoek mislukt",
     tRequestFailed: "Verzoek mislukt",
+    tRequestNoLongerWaiting: "Dit verzoek wacht niet meer op antwoord",
     tRulesSaved: "Regels opgeslagen",
     tSaveRequestFailed: "Opslaan mislukt",
     tScreenshotFailed: "Schermafbeelding mislukt",
@@ -1071,7 +1071,6 @@ const UI = {
     couldnTReachTheService: "Servise ulaşılamadı, bu yüzden bekleyen bir şey olup olmadığı bilinmiyor. Bu, istek yok demek değildir — Yenile'yi deneyin ya da Nestwatch'ın çalıştığını kontrol edin.",
     time: "Saat",
     minutes: "Dakika",
-    reason: "Sebep",
     approve: "Onayla",
     deny: "Reddet",
     approveAddsPcTime: "Onaylamak dakikaları tek bir uygulamaya değil, bütün bilgisayara ekler. Tek bir uygulamaya ya da gruba daha fazla süre vermek için, bugünkü ekran süresinde onun altındaki “Bugün daha fazla” düğmelerini kullanın.",
@@ -1160,6 +1159,7 @@ const UI = {
     tPasswordChanged: "Parola değiştirildi",
     tPasswordRequestFailed: "Parola isteği başarısız",
     tRequestFailed: "İstek başarısız",
+    tRequestNoLongerWaiting: "Bu istek artık yanıt beklemiyor",
     tRulesSaved: "Kurallar kaydedildi",
     tSaveRequestFailed: "Kaydetme isteği başarısız",
     tScreenshotFailed: "Ekran görüntüsü alınamadı",
@@ -4616,7 +4616,13 @@ function app() {
           this.loadTimeRequests();
           if (approve) this.loadUsage();
         } else {
-          this.toast(this.t("tCouldNotUpdateRequest"), "error");
+          // 400 is the server saying nothing with that id is waiting: answered on another device, or
+          // its day is over. Either way the row on screen is wrong, so the list is read again.
+          this.toast(
+            r.status === 400 ? this.t("tRequestNoLongerWaiting") : this.t("tCouldNotUpdateRequest"),
+            "error",
+          );
+          this.loadTimeRequests();
         }
       } catch {
         this.toast(this.t("tRequestFailed"), "error");
@@ -4709,6 +4715,15 @@ function app() {
       if (!secs) return "\u2014";
       const d = new Date(secs * 1000);
       return isNaN(d.getTime()) ? "\u2014" : d.toLocaleDateString();
+    },
+
+    // The clock time alone, for a row that can only be from today. 24-hour, as the curfew card is.
+    fmtClock(ts) {
+      if (!ts) return "—";
+      const d = new Date(ts);
+      return isNaN(d.getTime())
+        ? ts
+        : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
     },
 
     fmtTime(ts) {

@@ -12,7 +12,7 @@ Run through it once on his PC after installing.
 
 ## Short on time? Do these nine first
 
-The full list is 279 items, which is why it keeps not happening. These nine are the ones whose
+The full list is 281 items, which is why it keeps not happening. These nine are the ones whose
 answers change what you'd do next — about fifteen minutes, and worth more than the rest combined.
 Each links to its full entry below.
 
@@ -818,8 +818,8 @@ page and, §H16 apart, the behaviour below has never executed on the platform it
 **The heading spans a range because nothing has left this section.** The rule below says to move
 verified items out at each release, and no item has been verified one by one — §H16 was reported
 working as a whole — so no commit in this repository's history has ever recorded a ticked box in
-this file, in any section. So H has accumulated rather than turned over: 101 items across §H1–§H18,
-where it held 100 at `v0.14.1`, 98 at §H16's writing, 88 at §H15's, 83 at §H14's, 76 at §H13's, 66
+this file, in any section. So H has accumulated rather than turned over: 103 items across §H1–§H19,
+where it held 101 at `v0.14.2`, 100 at `v0.14.1`, 98 at §H16's writing, 88 at §H15's, 83 at §H14's, 76 at §H13's, 66
 at `v0.12.1`, 61 at `v0.11.0`, 59 at `v0.10.0`, 53 before that release's work began, 45 at `v0.9.0`,
 38 at `v0.8.0` and 32 at `v0.7.0`. The one thing that improved at `v0.8.0` is that its headline
 feature arrived *with* its checklist item (§H8) instead of being added to the list later or not at
@@ -1424,6 +1424,21 @@ on the PC.
       card to have shown the group's web minutes rising past 3. That proves page time goes on without
       input. If the screen locks itself first, lengthen that setting for the test: a locked screen is
       meant to stop the count.
+
+### H19. Requests end at midnight (new after 0.14.2)
+
+A request nobody answers is ignored from midnight on and its row is deleted. Both are tested on every
+platform; what only the PC can show is the file being replaced inside its locked folder, and a real
+phone showing the buttons.
+
+- [ ] **An unanswered request is gone the next day, from the disk too.** As him, send a request with
+      the reason `midnight test` and answer nothing. The next day, with the PC on for a minute,
+      **expect** no request on the dashboard and nothing about one on his page. In an administrator
+      window, `findstr /c:"midnight test" C:\ProgramData\HostHealth\time_requests.jsonl` must print
+      nothing. That proves the service could rewrite the file, not only ignore the row.
+- [ ] **Approve and Deny are in sight on your phone.** Have him send a request with a long reason and
+      open the dashboard on your phone. **Expect** the whole reason, and both buttons under it, without
+      swiping sideways.
 
 ## Troubleshooting
 

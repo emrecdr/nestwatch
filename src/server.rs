@@ -291,6 +291,15 @@ pub async fn serve_with_handle(
         });
     }
 
+    // Time requests last until midnight; this deletes the ones whose day is over.
+    {
+        let state = state.clone();
+        tokio::spawn(async move {
+            crate::timereq::run_cleanup(state).await;
+            tracing::error!("time-request cleanup exited unexpectedly — old requests stay on disk");
+        });
+    }
+
     let router = build_router(state);
 
     tracing::info!("listening on https://0.0.0.0:{port} (reach it at https://<this-pc>:{port})");

@@ -7,6 +7,30 @@ A released entry is normally left alone; `git` holds what it said. The one excep
 replaces, because a reader meeting it under a released heading has no way to know a later entry
 retracts it. `0.6.0`'s integration note is the first and so far only case.
 
+## [Unreleased]
+
+### Changed
+
+- **A request for more time lasts until midnight.** It used to wait for an answer for ever. One from
+  last year could still be approved, and its minutes went into today. Now a request nobody answered is
+  gone when its day is over, which is also when the extra minutes you give run out. The service
+  deletes it, with what your child wrote as the reason; Recent access still shows that they asked and
+  for how many minutes. Installing this version deletes the old ones waiting now.
+- **Your child's page says where a request stands.** One still waiting is shown when the page is
+  opened again, so nobody has to guess whether it was sent. Yesterday's answer no longer stays up.
+- Buttons one size up from the smallest are now as tall as those on a touch screen; they were shorter.
+
+### Fixed
+
+- **On a phone, Approve and Deny were out of sight.** They sat in the last column of a table wider
+  than the screen, past its right edge, and nothing showed that it could be swiped. They are now under
+  each request, and beside it on a wide screen. A long reason is shown in full.
+- **A request could be dropped while your child was told it was sent.** Only so many may wait at once,
+  and requests nobody had answered counted for ever, so a full queue stayed full. Old ones no longer
+  count, and a request there is no room for says so.
+- **"Waiting for a parent to reply" stayed on your child's page after the answer had come**, above it.
+- Answering a request that is no longer waiting says that, and the list is read again.
+
 ## [0.14.2] — 2026-12-22
 
 ### Changed

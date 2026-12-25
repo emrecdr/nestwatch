@@ -136,6 +136,55 @@ impl JsonlLog {
         Self::newest_first(Self::read_events(path), limit)
     }
 
+    /// Rewrite the live file with only the events `keep` accepts, and delete the rotated backup.
+    /// Returns how many lines went.
+    ///
+    /// The one way anything leaves a log here on purpose; rotation is the other, and it goes by
+    /// size. For a store whose old rows must not be kept, which today is the time-request queue
+    /// alone. The backup goes whole: it is older than every live row, and a caller that wants part
+    /// of it kept has no use for this.
+    ///
+    /// A line that does not parse is dropped with the rest. No reader can see it, and a torn row may
+    /// still hold the words that were meant to go.
+    ///
+    /// Unlike [`record`](Self::record) this reports a failure, because the caller has something to
+    /// do about one: try again. The write is `config::write_atomic`, so a power cut leaves the old
+    /// file or the new one, never half.
+    pub fn retain(&self, keep: impl Fn(&Value) -> bool) -> std::io::Result<usize> {
+        let Some(path) = &self.path else {
+            return Ok(0);
+        };
+        let absent_is_fine = |e: std::io::Error| match e.kind() {
+            std::io::ErrorKind::NotFound => Ok(()),
+            _ => Err(e),
+        };
+
+        // Held across read and write, so a row recorded meanwhile cannot be lost between them.
+        let _guard = self.write_lock.lock().unwrap_or_else(|p| p.into_inner());
+        std::fs::remove_file(path.with_extension("jsonl.1")).or_else(absent_is_fine)?;
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) => return absent_is_fine(e).map(|()| 0),
+        };
+        // Lossy, where the readers are strict: a power cut can tear a row inside a letter, and one
+        // such row makes the whole file unreadable to them. Here it is a line that goes.
+        let content = String::from_utf8_lossy(&bytes);
+        let mut kept = String::new();
+        let mut dropped = 0;
+        for line in content.lines() {
+            if serde_json::from_str(line).is_ok_and(|event| keep(&event)) {
+                kept.push_str(line);
+                kept.push('\n');
+            } else {
+                dropped += 1;
+            }
+        }
+        if dropped > 0 {
+            crate::config::write_atomic(path, kept.as_bytes())?;
+        }
+        Ok(dropped)
+    }
+
     /// Whether any line in the current file contains `needle`, without parsing one of them.
     ///
     /// A **reject filter, never the decision** — the same contract as
@@ -228,6 +277,17 @@ fn envelope(event: &str, fields: Value) -> String {
         obj.extend(extra);
     }
     Value::Object(obj).to_string()
+}
+
+/// The calendar day `event` was written on, in the zone `offset` names. `None` when it carries no
+/// readable `ts`.
+///
+/// Every line is stamped in UTC, so "today" can only be asked with the home's own offset — the
+/// trusted one, `clock::now().offset()`, never the zone Windows is set to.
+pub fn day_of(event: &Value, offset: chrono::FixedOffset) -> Option<chrono::NaiveDate> {
+    let ts = event.get("ts")?.as_str()?;
+    let at = chrono::DateTime::parse_from_rfc3339(ts).ok()?;
+    Some(at.with_timezone(&offset).date_naive())
 }
 
 /// RFC3339 UTC timestamp with millisecond precision.
@@ -338,6 +398,80 @@ fn append_line(path: &Path, line: &str) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// `retain` keeps the rows it was asked to, in their order, and the log goes on from there.
+    #[test]
+    fn retain_keeps_what_was_asked_for_and_the_log_still_appends() {
+        let dir = crate::testutil::ScratchDir::new("jsonl-retain");
+        let path = dir.join("log.jsonl");
+        let log = JsonlLog::new(path.clone());
+        for n in 0..4 {
+            log.record("row", serde_json::json!({ "n": n }));
+        }
+        let dropped = log.retain(|e| e["n"].as_u64() != Some(1)).unwrap();
+        assert_eq!(dropped, 1);
+        log.record("row", serde_json::json!({ "n": 4 }));
+        let left: Vec<_> = log
+            .recent(usize::MAX)
+            .iter()
+            .map(|e| e["n"].as_u64())
+            .collect();
+        assert_eq!(left, [Some(4), Some(3), Some(2), Some(0)]);
+    }
+
+    /// A row torn inside a letter makes the file unreadable to every reader here. `retain` drops it,
+    /// so the log can be read again rather than staying silent for good.
+    #[test]
+    fn retain_drops_a_torn_row_and_makes_the_log_readable_again() {
+        let dir = crate::testutil::ScratchDir::new("jsonl-retain-torn");
+        let path = dir.join("log.jsonl");
+        let log = JsonlLog::new(path.clone());
+        log.record("whole", serde_json::json!({}));
+        let mut bytes = std::fs::read(&path).unwrap();
+        bytes.extend_from_slice(b"{\"reason\":\"h\xc3");
+        std::fs::write(&path, bytes).unwrap();
+        assert!(log.recent(usize::MAX).is_empty(), "unreadable as it stands");
+
+        assert_eq!(log.retain(|_| true).unwrap(), 1);
+        assert_eq!(log.recent(usize::MAX).len(), 1);
+    }
+
+    /// Nothing logged yet is not a failure, and neither is a log that is switched off.
+    #[test]
+    fn retain_on_a_log_that_was_never_written_drops_nothing() {
+        let dir = crate::testutil::ScratchDir::new("jsonl-retain-none");
+        let path = dir.join("log.jsonl");
+        assert_eq!(JsonlLog::new(path.clone()).retain(|_| false).unwrap(), 0);
+        assert!(!path.exists(), "and it does not create the file");
+        assert_eq!(JsonlLog::disabled().retain(|_| false).unwrap(), 0);
+    }
+
+    /// With nothing to drop the file is not written again: this runs every day for as long as the
+    /// service does, and most days there is nothing.
+    #[test]
+    fn retain_leaves_the_file_alone_when_nothing_goes() {
+        let dir = crate::testutil::ScratchDir::new("jsonl-retain-untouched");
+        let path = dir.join("log.jsonl");
+        let log = JsonlLog::new(path.clone());
+        log.record("row", serde_json::json!({}));
+        let long_ago = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(long_ago).unwrap();
+        drop(file);
+
+        assert_eq!(log.retain(|_| true).unwrap(), 0);
+        let written = std::fs::metadata(&path).unwrap().modified().unwrap();
+        assert_eq!(written, long_ago);
+    }
+
+    /// A log that cannot be read says so, for the caller tries again.
+    #[test]
+    fn retain_reports_a_log_it_cannot_read() {
+        let dir = crate::testutil::ScratchDir::new("jsonl-retain-fails");
+        let path = dir.join("log.jsonl");
+        std::fs::create_dir(&path).unwrap();
+        assert!(JsonlLog::new(path).retain(|_| true).is_err());
+    }
 
     #[test]
     fn records_and_reads_back_newest_first() {

@@ -174,6 +174,7 @@ function appRecordingFetch() {
   const calls = [];
   const app = loadApp({ fetch: async (url) => (calls.push(url), { ok: false }) });
   app.toast = () => {};
+  app.loadTimeRequests = () => {}; // read again after a failure, which is another test's subject
   return { app, calls };
 }
 
@@ -193,6 +194,72 @@ test("resolveTimeRequest approves on the literal approval", async () => {
   await app.resolveTimeRequest("req-1", "approve");
   assert.equal(calls.length, 1);
   assert.ok(calls[0].endsWith("/req-1/approve"), `posted to ${calls[0]}`);
+});
+
+test("a request that is no longer waiting is said to be gone, and the list is read again", async () => {
+  // At midnight the server forgets a request the page still shows. Answering it changed nothing,
+  // and the row must not stay there to be pressed again.
+  for (const [status, said] of [
+    [400, "That request is no longer waiting"],
+    [500, "Could not update the request"],
+  ]) {
+    const toasts = [];
+    let reloads = 0;
+    const app = loadApp({ fetch: async () => ({ ok: false, status }) });
+    app.toast = (text, kind) => toasts.push([text, kind]);
+    app.loadTimeRequests = () => { reloads += 1; };
+    await app.resolveTimeRequest("req-1", "approve");
+    assert.deepEqual(toasts, [[said, "error"]]);
+    assert.equal(reloads, 1, `after a ${status}`);
+  }
+});
+
+test("an answer is sent, said, and read back, with today's minutes after an approval", async () => {
+  for (const [decision, reloaded] of [
+    ["approve", ["POST /api/time-requests/req-1/approve", "Granted 7 min (success)", "noted 7", "requests", "usage"]],
+    ["deny", ["POST /api/time-requests/req-1/deny", "Denied (success)", "requests"]],
+  ]) {
+    const did = [];
+    const app = loadApp({
+      fetch: async (url, { method }) => {
+        did.push(`${method} ${url}`);
+        return { ok: true, json: async () => ({ minutes: 7 }) };
+      },
+    });
+    app.toast = (text, kind) => did.push(`${text} (${kind})`);
+    app.noteOtherLimit = (j) => did.push(`noted ${j.minutes}`);
+    app.loadTimeRequests = () => did.push("requests");
+    app.loadUsage = () => did.push("usage");
+    await app.resolveTimeRequest("req-1", decision);
+    assert.deepEqual(did, reloaded, decision);
+  }
+});
+
+test("an answer that never reached the PC says so", async () => {
+  const toasts = [];
+  const app = loadApp({ fetch: async () => { throw new TypeError("offline"); } });
+  app.toast = (text, kind) => toasts.push([text, kind]);
+  await app.resolveTimeRequest("req-1", "approve");
+  assert.deepEqual(toasts, [["Request failed", "error"]]);
+});
+
+test("the buttons that answer a request are not in a table", READS_SOURCE, () => {
+  // They were, in its last column, and on a phone that column sat past the right edge of the card
+  // with nothing to show it was there. Nothing here lays a page out, so what is held is the cause.
+  const html = asset("index.html").replace(/<!--[\s\S]*?-->/g, "");
+  const card = html.split("<section").find((s) => s.includes("resolveTimeRequest"));
+  assert.ok(card, "found the card the buttons are on");
+  const upTo = card.slice(0, card.indexOf("resolveTimeRequest"));
+  assert.ok(upTo.includes("timeRequestRows"), "read the row the buttons belong to");
+  assert.doesNotMatch(upTo, /<table|overflow-/);
+});
+
+test("a request shows the clock time it was made at, for it can only be from today", () => {
+  const app = loadApp();
+  const made = new Date(2026, 11, 25, 9, 5);
+  assert.equal(app.fmtClock(made.toISOString()), "09:05");
+  assert.equal(app.fmtClock(""), "—");
+  assert.equal(app.fmtClock("not a time"), "not a time");
 });
 
 // --- loadList --------------------------------------------------------------
@@ -4233,8 +4300,8 @@ test("the screenshot box is small on a phone until there is a picture to show", 
 test("small buttons grow under a finger", READS_SOURCE, () => {
   const css = asset("app.css");
   const coarse = [...css.matchAll(/@media \(pointer:\s*coarse\)\{((?:[^{}]*\{[^{}]*\})*)\}/g)].map((m) => m[1]).join("");
-  const size = coarse.match(/\.btn-xs\{--size:([\d.]+)rem/);
-  assert.ok(size && Number(size[1]) >= 2.25, `a btn-xs is ${size?.[1] ?? "not resized"} on a touch screen`);
+  const size = coarse.match(/\.btn-xs,\.btn-sm\{--size:([\d.]+)rem/);
+  assert.ok(size && Number(size[1]) >= 2.25, `small buttons are ${size?.[1] ?? "not resized"} on a touch screen`);
   assert.match(coarse, /\.btn-xs:not\(\.join-item\)\{min-width:2\.75rem\}/, "wide enough to tell +15 from +30");
 });
 

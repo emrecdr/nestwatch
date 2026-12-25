@@ -249,26 +249,28 @@
                 <p class="mt-2 text-sm opacity-70" x-text="t('couldnTReachTheService')"></p>
               </template>
 
-              <div class="mt-2 max-h-72 overflow-y-auto" x-show="timeRequests !== null">
-                <table class="table table-pin-rows table-sm">
-                  <thead>
-                    <tr><th scope="col" x-text="t('time')"></th><th scope="col" x-text="t('minutes')"></th><th scope="col" x-text="t('reason')"></th><th scope="col"><span class="sr-only" x-text="t('actions')"></span></th></tr>
-                  </thead>
-                  <tbody>
-                    <template x-for="r in timeRequestRows" :key="r.id">
-                      <tr>
-                        <td class="whitespace-nowrap" x-text="fmtTime(r.ts)"></td>
-                        <td x-text="r.minutes"></td>
-                        <td class="truncate" x-text="r.reason || '—'"></td>
-                        <td class="text-right whitespace-nowrap">
-                          <button class="btn btn-success btn-xs" @click="resolveTimeRequest(r.id, 'approve')" x-text="t('approve')"></button>
-                          <button class="btn btn-error btn-xs" @click="resolveTimeRequest(r.id, 'deny')" x-text="t('deny')"></button>
-                        </td>
-                      </tr>
-                    </template>
-                  </tbody>
-                </table>
-              </div>
+              <!-- A list and not a table: on a phone the table was wider than the screen, and its last
+                   column, the one holding both buttons, sat out of sight past the right edge. Here
+                   the buttons are under the request, and beside it where there is room.
+                   No scroll box either. The queue is short by design, and an answer a parent has to
+                   scroll a box to find is the same fault again. -->
+              <ul class="mt-2 divide-y divide-base-200" x-show="timeRequests !== null">
+                <template x-for="r in timeRequestRows" :key="r.id">
+                  <li class="flex flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div class="min-w-0">
+                      <p>
+                        <span class="font-semibold" x-text="fmtDuration(r.minutes)"></span>
+                        <span class="text-sm opacity-70" x-text="fmtClock(r.ts)"></span>
+                      </p>
+                      <p class="text-sm wrap-anywhere" x-show="r.reason" x-text="r.reason"></p>
+                    </div>
+                    <div class="flex shrink-0 gap-2">
+                      <button class="btn btn-success btn-sm flex-1" @click="resolveTimeRequest(r.id, 'approve')" x-text="t('approve')"></button>
+                      <button class="btn btn-error btn-sm flex-1" @click="resolveTimeRequest(r.id, 'deny')" x-text="t('deny')"></button>
+                    </div>
+                  </li>
+                </template>
+              </ul>
               <!-- Approving adds to the whole PC's day, never to one app's limit, so a request sent
                    from an app's warning and approved still leaves that app closing at its limit.
                    Said here, where the parent decides, with the raise that does give one app more. -->

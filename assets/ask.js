@@ -43,7 +43,9 @@ const STRINGS = {
     usedOf: (used, budget) => `${used} van ${budget} min gebruikt`,
     usedAria: (used, budget) => `${used} van ${budget} minuten vandaag gebruikt`,
     cantCheck: "Kan je tijd nu niet ophalen.",
-    sent: "Verstuurd \u2014 je ouder krijgt bericht.",
+    sent: "Verstuurd.",
+    queueFull: "Niet verstuurd. Er wachten al verzoeken van je, en je ouder moet die eerst beantwoorden.",
+    waiting: (n) => `Je hebt om ${n} extra minuten gevraagd. Je ouder moet nog antwoorden.`,
     tooMany: "Te veel verzoeken \u2014 wacht even en probeer het opnieuw.",
     sendFailed: "Versturen mislukt (klopt het aantal minuten?).",
     noServer: "Geen verbinding met de server.",
@@ -95,7 +97,11 @@ const STRINGS = {
     usedAria: (used, budget) =>
       `bug\u00fcn ${budget} dakikan\u0131n ${used} dakikas\u0131 kullan\u0131ld\u0131`,
     cantCheck: "S\u00fcren \u015fu anda al\u0131namad\u0131.",
-    sent: "G\u00f6nderildi \u2014 ailenin yan\u0131t\u0131 bekleniyor.",
+    sent: "G\u00f6nderildi.",
+    queueFull:
+      "G\u00f6nderilmedi. Zaten bekleyen isteklerin var, \u00f6nce ailenin onlar\u0131 " +
+      "yan\u0131tlamas\u0131 gerekiyor.",
+    waiting: (n) => `${n} dakika daha istedin. Ailenin yan\u0131t\u0131 bekleniyor.`,
     tooMany: "\u00c7ok fazla istek \u2014 biraz bekleyip tekrar dene.",
     sendFailed: "G\u00f6nderilemedi (dakika say\u0131s\u0131n\u0131 kontrol et).",
     noServer: "Sunucuya ula\u015f\u0131lamad\u0131.",
@@ -121,7 +127,9 @@ const EN = {
   usedOf: (used, budget) => `used ${used} of ${budget} min`,
   usedAria: (used, budget) => `${used} of ${budget} minutes used today`,
   cantCheck: "Couldn't check your time right now.",
-  sent: "Sent \u2014 waiting for a parent to reply.",
+  sent: "Sent.",
+  queueFull: "Not sent. You already have requests waiting, and a parent has to answer those first.",
+  waiting: (n) => `You asked for ${n} more minutes. Waiting for a parent to reply.`,
   tooMany: "Too many requests \u2014 wait a bit and try again.",
   sendFailed: "Couldn't send (check the minutes).",
   noServer: "Couldn't reach the server.",
@@ -176,32 +184,33 @@ let limitedToday = null; // null = unknown (server unreachable)
 // What the last poll said about the child's newest request, so the outcome is only announced when
 // it CHANGES. Re-writing the same text into an aria-live region on every poll would make a screen
 // reader repeat "your request was approved" once a minute, forever.
-let lastRequestState = null;
+let lastOutcome = "";
 
 // Render the fate of the child's newest request.
 //
 // This is the half of the conversation that was missing: the page could ask, and could never
 // report back. A denial in particular reached the child through no channel at all — it looked
 // exactly like being ignored, which is worse than the answer.
+//
+// A request still waiting is said too, whoever opens the page and whenever: it used to be left to the
+// line the submit handler writes, so a child who came back found nothing and asked again. `null` is a
+// request that is over, because the server forgets one at midnight.
 function showOutcome(request) {
   const state = request ? request.state : null;
-  if (state === lastRequestState) return;
-  lastRequestState = state;
-
-  if (!request || state === "pending") {
-    // "Pending" is already covered by the submit handler's own message, and repeating it here
-    // would put two live sentences on screen saying the same thing.
-    outcomeEl.textContent = "";
-    outcomeEl.className = "mt-1 text-center text-sm";
-    return;
-  }
-  const approved = state === "approved";
-  outcomeEl.textContent = approved
-    ? strings.approved(request.minutes)
-    : strings.denied;
-  // Not styled as an error: a denial is a normal answer to a fair question, and colouring it red
-  // makes the page look like the child did something wrong by asking.
-  outcomeEl.className = `mt-1 text-center text-sm ${approved ? "text-success" : "opacity-70"}`;
+  const [text, tone] =
+    state === null ? ["", ""]
+    : state === "approved" ? [strings.approved(request.minutes), " text-success"]
+    // Not styled as an error: a denial is a normal answer to a fair question, and colouring it red
+    // makes the page look like the child did something wrong by asking.
+    : state === "denied" ? [strings.denied, " opacity-70"]
+    : [strings.waiting(request.minutes), ""];
+  if (text === lastOutcome) return;
+  lastOutcome = text;
+  outcomeEl.textContent = text;
+  outcomeEl.className = `mt-1 text-center text-sm${tone}`;
+  // The line above it is about sending. Once the request it speaks of has its answer, or is over,
+  // "Sent." is old news.
+  if (state !== "pending") msg.textContent = "";
 }
 
 
@@ -388,12 +397,14 @@ form.addEventListener("submit", async (e) => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ minutes, reason }),
     });
-    if (r.ok) {
+    const answer = await r.json().catch(() => ({}));
+    if (r.ok && answer.queued === false) {
+      setMsg(msg, strings.queueFull);
+    } else if (r.ok) {
       setMsg(msg, strings.sent, true);
       form.reset();
-      // Clear any previous answer straight away rather than at the next poll: leaving "a parent
-      // said no this time" on screen underneath "sent, waiting for a reply" reads as a refusal of
-      // the request just made.
+      // Replace any previous answer straight away rather than at the next poll: leaving "a parent
+      // said no this time" on screen underneath "sent" reads as a refusal of the request just made.
       loadStatus();
     } else if (r.status === 429) {
       setMsg(msg, strings.tooMany);
