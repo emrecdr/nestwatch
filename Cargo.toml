@@ -129,7 +129,7 @@ pem = "4"
 # "both renderers here are ours, and the only feature worth refusing is the one with a crate
 # behind it".
 qrcode = { version = "0.15", default-features = false }
-rpassword = "7.5.4"
+rpassword = "8.0.0"
 # The OS random source for `token::random` — pairing tokens and redeemable time codes.
 #
 # This replaces a `rand_core = "0.6"` entry that was never imported directly: the crate reached
