@@ -128,9 +128,9 @@ test("a parent's answer is shown once: yes with the minutes, no without blame, n
 
   // The same answer is not written again: a live region rewritten every minute is read out every
   // minute.
-  outcome.textContent = "left alone";
+  outcome.className = "left alone";
   await nextPoll(page, { request: { state: "denied", minutes: 20 } });
-  assert.equal(outcome.textContent, "left alone");
+  assert.equal(outcome.className, "left alone");
 
   // The same answer about a different request is a new answer.
   await nextPoll(page, { request: { state: "approved", minutes: 10 } });

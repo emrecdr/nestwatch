@@ -181,11 +181,6 @@ const todayEl = document.getElementById("today");
 const outcomeEl = document.getElementById("outcome");
 let limitedToday = null; // null = unknown (server unreachable)
 
-// What the last poll said about the child's newest request, so the outcome is only announced when
-// it CHANGES. Re-writing the same text into an aria-live region on every poll would make a screen
-// reader repeat "your request was approved" once a minute, forever.
-let lastOutcome = "";
-
 // Render the fate of the child's newest request.
 //
 // This is the half of the conversation that was missing: the page could ask, and could never
@@ -204,8 +199,9 @@ function showOutcome(request) {
     // makes the page look like the child did something wrong by asking.
     : state === "denied" ? [strings.denied, " opacity-70"]
     : [strings.waiting(request.minutes), ""];
-  if (text === lastOutcome) return;
-  lastOutcome = text;
+  // Written only when it CHANGES. Re-writing the same text into an aria-live region on every poll
+  // would make a screen reader repeat "your request was approved" once a minute, forever.
+  if (text === outcomeEl.textContent) return;
   outcomeEl.textContent = text;
   outcomeEl.className = `mt-1 text-center text-sm${tone}`;
   // The line above it is about sending. Once the request it speaks of has its answer, or is over,
