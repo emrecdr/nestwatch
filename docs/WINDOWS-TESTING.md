@@ -804,26 +804,27 @@ check §0 first. Background: [REMOTE-UPDATE.md](REMOTE-UPDATE.md).
 
 ## H. New in 0.5.0 through 0.12.0, and since — only §H16 has run on Windows
 
-**Fifteen releases have now shipped with every item in this section still unchecked** — `v0.5.0` and
+**Sixteen releases have now shipped with every item in this section still unchecked** — `v0.5.0` and
 `v0.5.1` on 2026-08-31, `v0.6.0`, `v0.7.0`, `v0.8.0`, `v0.9.0` on 2026-09-11, `v0.10.0` on
 2026-10-04, `v0.11.0` on 2026-10-22, `v0.11.1` on 2026-10-23, which changed a dependency and no code
 of its own, so added nothing here, `v0.12.0` and `v0.12.1` on 2026-11-18, the second adding nothing
 here either, `v0.13.0` on 2026-12-01, which added §H14, `v0.14.0` on 2026-12-17, which added
 §H15–§H17 and is the first since `v0.11.0` to add Windows-only code, the service lock that §H16
 covers, `v0.14.1` on 2026-12-22, which changed the code behind three of §H16's items and added no
-items, and `v0.14.2` on the same day, which added §H18. That is a deliberate decision rather than an
-oversight, and it is recorded in each release commit as well as here: the binary is on the download
-page and, §H16 apart, the behaviour below has never executed on the platform it was written for.
+items, `v0.14.2` on the same day, which added §H18, and `v0.14.3` on 2026-12-29, which added §H19.
+That is a deliberate decision rather than an oversight, and it is recorded in each release commit as
+well as here: the binary is on the download page and, §H16 apart, the behaviour below has never
+executed on the platform it was written for.
 
 **The heading spans a range because nothing has left this section.** The rule below says to move
 verified items out at each release, and no item has been verified one by one — §H16 was reported
 working as a whole — so no commit in this repository's history has ever recorded a ticked box in
 this file, in any section. So H has accumulated rather than turned over: 103 items across §H1–§H19,
-where it held 101 at `v0.14.2`, 100 at `v0.14.1`, 98 at §H16's writing, 88 at §H15's, 83 at §H14's, 76 at §H13's, 66
-at `v0.12.1`, 61 at `v0.11.0`, 59 at `v0.10.0`, 53 before that release's work began, 45 at `v0.9.0`,
-38 at `v0.8.0` and 32 at `v0.7.0`. The one thing that improved at `v0.8.0` is that its headline
-feature arrived *with* its checklist item (§H8) instead of being added to the list later or not at
-all, which is the failure 0.6.0 and 0.7.0 made until §H13 caught up with them.
+where it held 101 at `v0.14.2`, 100 at `v0.14.1`, 98 at §H16's writing, 88 at §H15's, 83 at §H14's,
+76 at §H13's, 66 at `v0.12.1`, 61 at `v0.11.0`, 59 at `v0.10.0`, 53 before that release's work
+began, 45 at `v0.9.0`, 38 at `v0.8.0` and 32 at `v0.7.0`. The one thing that improved at `v0.8.0` is
+that its headline feature arrived *with* its checklist item (§H8) instead of being added to the list
+later or not at all, which is the failure 0.6.0 and 0.7.0 made until §H13 caught up with them.
 
 **Five of the 66 are newer than `v0.11.1` and ship in `v0.12.0`**: §H12's, written in the commit
 that added what they cover — names with a `*` in the blocklist and the per-app limits, and a limit
@@ -1331,7 +1332,7 @@ it back whenever it starts. Tested off Windows as far as a machine without servi
 
 **Run on the PC after 0.14.0, and reported working on 2026-12-22.** The report was for the section
 as a whole, so its boxes stay open. Three items have changed since and are worth doing again with
-0.14.2: the upgrade, the recovery code and `--forgot-password`.
+0.14.3: the upgrade, the recovery code and `--forgot-password`.
 
 - [ ] **A fresh install locks the service and prints a recovery code.** If an older version is
       installed, run `sc sdshow HostHealthService` first and keep the output; then install, and
@@ -1425,7 +1426,7 @@ on the PC.
       input. If the screen locks itself first, lengthen that setting for the test: a locked screen is
       meant to stop the count.
 
-### H19. Requests end at midnight (new after 0.14.2)
+### H19. Requests end at midnight (new in 0.14.3)
 
 A request nobody answers is ignored from midnight on and its row is deleted. Both are tested on every
 platform; what only the PC can show is the file being replaced inside its locked folder, and a real

@@ -74,7 +74,7 @@ before the date on this line: this one bounds only how long ago every entry was 
 
 ## Release state
 
-**`v0.14.2`, published 2026-12-22.** Everything below is open against a release that is on the
+**`v0.14.3`, published 2026-12-29.** Everything below is open against a release that is on the
 download page, not against unreleased work — which is what makes the list worth keeping honest
 rather than tidy.
 
@@ -95,7 +95,12 @@ are the same three that were green when `install` failed on real hardware and ag
 the reason the section below exists and the reason the checklist is the only method here with a
 track record.
 
-**0.14.2 changes one Windows-only module and adds none.** Measured with `git diff v0.14.1..HEAD`:
+**0.14.3 adds no Windows-only code.** Measured with `git diff v0.14.2..HEAD`: of the lines added
+under `src/`, none is in a module that compiles only on Windows or in a `#[cfg(windows)]` item of a
+shared file. What reaches the PC is the daily delete of old time requests, which replaces a file
+inside the locked data folder. §H19 checks that it can.
+
+**0.14.2 changes one Windows-only module and adds none.** Measured with `git diff v0.14.1..v0.14.2`:
 `watcher.rs` hands each look at the screen to `foreground::Trackers` instead of deciding there which
 timer stops for an absent user. That decision, and the change to it that lets an untouched video
 reach its page limit, is in `foreground.rs`, tested on every platform. The loop that feeds it runs
