@@ -457,15 +457,16 @@ warns if the compiler and the pin disagree).
    verified on an actual machine**: see [`docs/WINDOWS-TESTING.md`](docs/WINDOWS-TESTING.md).
    Every serious bug this project has had lived in this tier.
 
-**Where the current release stands.** `v0.14.3` (2026-12-29) is the newest published release. It
-ends a request for more time at midnight and deletes it, puts Approve and Deny in sight on a phone,
-and has the child's page say where a request stands. `v0.14.2` (2026-12-22) counts a video nobody
-touches toward a limit on its page, makes faint and coloured text readable in both themes, and puts
-waiting requests and *Today's screen time* at the top of the dashboard. `v0.14.1`, of the same day,
-lets you keep your password with Enter when you update, replaces a recovery code the moment it is
-used, finishes an interrupted `install --forgot-password`, and has the service put its lock back in
-two more cases; a warning now says the minutes there are. `v0.14.0` (2026-12-17) shows what he does
-on the PC by day, week and month on a new **Activity** card, which replaces the Screen time card. It
+**Where the current release stands.** `v0.15.0` (2026-12-31) is the newest published release. It
+lets you choose how many minutes to give when you approve a request. `v0.14.3` (2026-12-29) ends a
+request for more time at midnight and deletes it, puts Approve and Deny in sight on a phone, and has
+the child's page say where a request stands. `v0.14.2` (2026-12-22) counts a video nobody touches
+toward a limit on its page, makes faint and coloured text readable in both themes, and puts waiting
+requests and *Today's screen time* at the top of the dashboard. `v0.14.1`, of the same day, lets you
+keep your password with Enter when you update, replaces a recovery code the moment it is used,
+finishes an interrupted `install --forgot-password`, and has the service put its lock back in two
+more cases; a warning now says the minutes there are. `v0.14.0` (2026-12-17) shows what he does on
+the PC by day, week and month on a new **Activity** card, which replaces the Screen time card. It
 locks the service, so a child who is a Windows administrator cannot simply stop or remove it, and
 asks for your dashboard password, or the one-time recovery code `install` prints, before an existing
 setup is changed or removed; `install --forgot-password` is the way back with neither. And an app's
@@ -501,7 +502,8 @@ again. `v0.14.2` changes one module that compiles only on Windows, `watcher.rs`:
 stop for an absent user is now decided in `foreground.rs`, which is tested on every platform. §H18
 covers it on the PC. `v0.14.3` adds no Windows-only code: requests end at midnight and their rows
 are deleted in code every platform runs and tests, and §H19 checks it in the PC's own data folder.
-A test on the Windows runner now deletes them inside a folder locked as `install` locks that one.
+`v0.15.0` adds none either, but a test: the Windows runner deletes old rows inside a folder locked as
+`install` locks that one.
 
 **`v0.12.0` adds no Windows-only code, nor do `v0.12.1` and `v0.13.0`, and `v0.12.0` leans harder on
 what `v0.11.0` added.** Measured with `git diff v0.11.1..v0.12.0` rather than asserted: of the 3,384
