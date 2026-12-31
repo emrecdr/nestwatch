@@ -539,7 +539,10 @@ fn every_command_and_flag_in_the_usage_message_is_findable_in_the_readme() {
     );
 }
 
-/// Every `/api` route registered with `post(…)` whose handler declares no `Json<…>` parameter.
+/// Every `/api` route registered with `post(…)` whose handler does not insist on a `Json<…>` body.
+///
+/// `Option<Json<…>>` does not insist: a request without a body reaches that handler like any other,
+/// so for this count it is the same as no parameter at all.
 ///
 /// These are the endpoints a plain HTML form can reach: with no JSON body there is no
 /// `Content-Type: application/json`, so the browser sends no CORS preflight, so nothing fails
@@ -582,7 +585,7 @@ fn post_routes_without_a_json_body() -> Vec<String> {
         let params = call_arguments(&api, decl).unwrap_or_else(|| {
             panic!("`pub async fn {name}` has no closing paren — the scan is broken, not the code")
         });
-        if !params.contains("Json<") {
+        if !params.replace("Option<Json<", "").contains("Json<") {
             bodyless.push(path);
         }
     }

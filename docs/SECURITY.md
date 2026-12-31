@@ -305,7 +305,8 @@ open the door on its own.
     **11 `/api` endpoints take no JSON body** — `/lock`, `/re-anchor`, `/shutdown`, `.../kill`,
     `.../approve`, `.../deny`, `.../apply`, `/routines/{name}/delete`, `/providers/{name}/delete`,
     `/sessions/{handle}/revoke` and `/curfew/extend/undo` — so nothing forces a preflight for
-    them and a plain HTML form reaches them. (Counted from the router and the handler
+    them and a plain HTML form reaches them. (`.../approve` accepts a body, for the amount, and
+    works without one, so it belongs here. Counted from the router and the handler
     signatures, not by hand: it read *seven* from 2026-08-19 until 2026-09-04 and drifted three
     times in between, once per route added, each time with the whole suite green.
     `tests/doc_claims.rs` now fails when it drifts again.) The child has an account on this PC
@@ -567,8 +568,9 @@ on every axis:
 - **Request is powerless on its own**: `POST /time-request` only *enqueues a request*. The
   answer says whether it joined the queue (`queued`) and nothing else about it, so a child whose
   request found no room is not told it was sent. No screen time is granted until the **parent
-  approves it** (`POST /api/time-requests/{id}/approve`). Input is bounded (1–240 minutes; reason
-  truncated to 200 chars; at most 5 pending requests). A request ends at midnight: approving pays
+  approves it** (`POST /api/time-requests/{id}/approve`), for the minutes asked or an amount the
+  parent picks. Input is bounded (1–240 minutes, asked or given; reason truncated to 200 chars; at
+  most 5 pending requests). A request ends at midnight: approving pays
   into today, so one from another day can no longer be approved.
 
 ### Time codes (`POST /redeem-code`)

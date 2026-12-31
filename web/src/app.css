@@ -145,9 +145,13 @@
 /* Fingers. The smallest buttons are 24px tall, which meets the WCAG minimum for a pointer and is easy
    to miss with a thumb, and a miss between +15 and +60 or on Kill is not free. A joined row (theme,
    language) grows in height only: its neighbours share an edge and the row has to fit a phone.
-   `btn-sm` is here too, or the size above would be the smaller of the two on a phone. */
+   `btn-sm` is here too, or the size above would be the smaller of the two on a phone, and `select-sm`
+   because it stands beside them. */
 @media (pointer: coarse) {
-  .btn-xs, .btn-sm { --size: 2.25rem; }
+  .btn-xs, .btn-sm, .select-sm { --size: 2.25rem; }
+  /* An iPhone zooms the page in on a list whose text is smaller than this. daisyUI sees to it for
+     text boxes and leaves lists out. */
+  .select-sm { --font-size: 1rem; }
   .btn-xs:not(.join-item) { min-width: 2.75rem; }
 }
 

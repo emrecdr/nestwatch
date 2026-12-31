@@ -56,7 +56,7 @@ pub struct PendingRequest {
 pub struct LatestRequest {
     /// `pending` · `approved` · `denied`.
     pub state: String,
-    /// How many minutes were asked for.
+    /// How many minutes were given once it is approved, and how many were asked for until then.
     pub minutes: u32,
 }
 
@@ -65,7 +65,7 @@ pub struct TimeRequests {
     log: JsonlLog,
     /// Monotonic component of the id, so ids are unique within a run.
     counter: AtomicU64,
-    /// Serializes each read → decide → append (`submit`'s cap check, `resolve`'s consume), the
+    /// Serializes each read → decide → append (`submit`'s cap check, an answer's consume), the
     /// same gate [`crate::timecode::TimeCodes`] uses for the same reason.
     ///
     /// Without it both are check-then-append races. Measured: six concurrent approvals of one
@@ -137,7 +137,7 @@ impl TimeRequests {
                         .and_then(|v| v.as_str())
                         .unwrap_or("")
                         .to_string(),
-                    minutes: e.get("minutes").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+                    minutes: minutes_in(&e).unwrap_or(0),
                     reason: e
                         .get("reason")
                         .and_then(|v| v.as_str())
@@ -170,21 +170,19 @@ impl TimeRequests {
             .iter()
             .find(|e| made_today(e, now) && e.get("id").and_then(|v| v.as_str()).is_some())?;
         let id = newest_submission.get("id")?.as_str()?;
-        let minutes = newest_submission
-            .get("minutes")
-            .and_then(|v| v.as_u64())
-            .unwrap_or(0) as u32;
+        let asked = minutes_in(newest_submission).unwrap_or(0);
 
         let status = events
             .iter()
             .find(|e| e.get("id").and_then(|v| v.as_str()) == Some(id))?;
-        let state = match status.get("event").and_then(|v| v.as_str()) {
-            Some("approved") => "approved",
-            Some("denied") => "denied",
+        let (state, minutes) = match status.get("event").and_then(|v| v.as_str()) {
+            // A row from before the amount was written down gave what was asked for.
+            Some("approved") => ("approved", minutes_in(status).unwrap_or(asked)),
+            Some("denied") => ("denied", asked),
             // Anything else is still waiting. Unknown event names resolve to "pending" rather than
             // to an outcome, because telling a child their request was refused when it was not is
             // the one wrong answer here.
-            _ => "pending",
+            _ => ("pending", asked),
         };
         Some(LatestRequest {
             state: state.to_string(),
@@ -192,24 +190,38 @@ impl TimeRequests {
         })
     }
 
-    /// Approve (`true`) or deny (`false`) a pending request. Returns the resolved request (so the
-    /// caller knows how many minutes to grant), or `None` if the id isn't currently pending — which
-    /// a request from another day never is.
-    pub fn resolve(
+    /// Approve a pending request, giving `minutes`, or what was asked for when that is `None`.
+    /// Returns how many to grant, or `None` if the id isn't currently pending — which a request from
+    /// another day never is.
+    pub fn approve(
         &self,
         id: &str,
-        approve: bool,
+        minutes: Option<u32>,
         now: DateTime<FixedOffset>,
-    ) -> Option<PendingRequest> {
+    ) -> Option<u32> {
         // Held across find → append so one request resolves exactly once. Otherwise every
         // concurrent approval sees it as pending and the caller grants the minutes each time.
         let _gate = self.gate();
-        let req = self.pending(now).into_iter().find(|r| r.id == id)?;
-        self.log.record(
-            if approve { "approved" } else { "denied" },
-            json!({ "id": id }),
-        );
-        Some(req)
+        let asked = self.waiting(id, now)?.minutes;
+        let given = minutes.unwrap_or(asked);
+        self.log
+            .record("approved", json!({ "id": id, "minutes": given }));
+        Some(given)
+    }
+
+    /// Deny a pending request. `false` if the id isn't currently pending.
+    pub fn deny(&self, id: &str, now: DateTime<FixedOffset>) -> bool {
+        let _gate = self.gate();
+        let waiting = self.waiting(id, now).is_some();
+        if waiting {
+            self.log.record("denied", json!({ "id": id }));
+        }
+        waiting
+    }
+
+    /// The pending request with this id. Called with the gate held.
+    fn waiting(&self, id: &str, now: DateTime<FixedOffset>) -> Option<PendingRequest> {
+        self.pending(now).into_iter().find(|r| r.id == id)
     }
 
     /// Delete every row from before today, answered or not. Returns how many went.
@@ -222,6 +234,11 @@ impl TimeRequests {
         self.log
             .retain(|e| crate::jsonl::day_of(e, *now.offset()).is_some_and(|day| day >= today))
     }
+}
+
+/// The minutes a row carries, if it carries any.
+fn minutes_in(event: &serde_json::Value) -> Option<u32> {
+    event.get("minutes")?.as_u64()?.try_into().ok()
 }
 
 /// Whether `event` is a request made on the day `now` falls on.
@@ -376,10 +393,10 @@ mod tests {
             &[("2026-12-24T18:00:00.000Z", "requested", "old", "")],
         );
         let today = at("2026-12-25T10:00:00");
-        assert!(q.resolve("old", true, today).is_none(), "no minutes to pay");
-        assert!(q.resolve("old", false, today).is_none());
+        assert_eq!(q.approve("old", None, today), None, "no minutes to pay");
+        assert!(!q.deny("old", today));
         assert!(
-            q.resolve("old", true, at("2026-12-24T20:00:00")).is_some(),
+            q.approve("old", None, at("2026-12-24T20:00:00")).is_some(),
             "on its own day it is an ordinary request"
         );
     }
@@ -483,7 +500,7 @@ mod tests {
                     let (w, b) = (wins.clone(), start.clone());
                     s.spawn(move || {
                         b.wait(); // maximize overlap
-                        if q.resolve(&id, true, now()).is_some() {
+                        if q.approve(&id, None, now()).is_some() {
                             w.fetch_add(1, Ordering::SeqCst);
                         }
                     });
@@ -528,14 +545,14 @@ mod tests {
         assert_eq!(pending[0].minutes, 30);
         assert_eq!(pending[0].id, id);
 
-        let resolved = q.resolve(&id, true, now()).unwrap();
-        assert_eq!(resolved.minutes, 30);
+        assert_eq!(q.approve(&id, None, now()), Some(30), "what was asked for");
         assert!(
             q.pending(now()).is_empty(),
             "approved request no longer pending"
         );
 
-        assert!(q.resolve(&id, true, now()).is_none(), "already resolved");
+        assert_eq!(q.approve(&id, None, now()), None, "already resolved");
+        assert!(!q.deny(&id, now()), "nor can it be taken back");
     }
 
     /// The child's page answers "what happened to what I asked for", so every state it can show
@@ -554,7 +571,7 @@ mod tests {
             })
         );
 
-        q.resolve(&id, false, now()).expect("deny");
+        assert!(q.deny(&id, now()));
         assert_eq!(
             q.latest(now()),
             Some(LatestRequest {
@@ -574,12 +591,46 @@ mod tests {
             "a new request supersedes the old outcome"
         );
 
-        q.resolve(&id2, true, now()).expect("approve");
+        q.approve(&id2, None, now()).expect("approve");
         assert_eq!(
             q.latest(now()),
             Some(LatestRequest {
                 state: "approved".into(),
                 minutes: 15
+            })
+        );
+    }
+
+    /// The amount is the parent's to choose, and the child is told what was given rather than what was
+    /// asked: the page would otherwise promise minutes that never came.
+    #[test]
+    fn a_parent_can_give_another_amount_than_was_asked_for() {
+        let (q, _dir) = scratch("other-amount");
+        for given in [15, 45] {
+            let id = q.submit(30, "homework done", now()).expect("submit");
+            assert_eq!(q.approve(&id, Some(given), now()), Some(given));
+            assert_eq!(
+                q.latest(now()),
+                Some(LatestRequest {
+                    state: "approved".into(),
+                    minutes: given
+                })
+            );
+        }
+    }
+
+    /// An approval written before the amount was part of the row gave what was asked for, and the
+    /// child's page has to go on saying so for the rest of that day.
+    #[test]
+    fn an_approval_without_an_amount_gave_what_was_asked_for() {
+        let (q, _dir) = scratch("no-amount");
+        let id = q.submit(30, "", now()).expect("submit");
+        q.log.record("approved", json!({ "id": id }));
+        assert_eq!(
+            q.latest(now()),
+            Some(LatestRequest {
+                state: "approved".into(),
+                minutes: 30
             })
         );
     }
@@ -592,7 +643,7 @@ mod tests {
         let older = q.submit(10, "first", now()).expect("submit");
         let _newer = q.submit(45, "second", now()).expect("submit");
 
-        q.resolve(&older, true, now())
+        q.approve(&older, None, now())
             .expect("approve the older one");
 
         assert_eq!(

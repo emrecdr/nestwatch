@@ -2686,20 +2686,34 @@ pub async fn list_time_requests(
     Ok(Json(pending))
 }
 
-/// `POST /api/time-requests/{id}/approve` → grant the requested minutes to today's budget.
+#[derive(Deserialize)]
+pub struct ApproveBody {
+    minutes: Option<u32>,
+}
+
+/// `POST /api/time-requests/{id}/approve` → grant minutes to today's budget: as many as the body
+/// says, or as many as were asked for.
+///
+/// The body is optional because the phone app sends none, and neither does a dashboard page that was
+/// open before the update. Approving then means what it always meant.
 pub async fn approve_time_request(
     State(state): State<AppState>,
     Path(id): Path<String>,
+    body: Option<Json<ApproveBody>>,
 ) -> Result<Json<Value>, AppError> {
+    let given = body.and_then(|Json(body)| body.minutes);
+    // Before the request is answered, so a refused amount leaves it waiting.
+    if let Some(minutes) = given {
+        require_minutes(minutes, MAX_REQUEST_MINUTES)?;
+    }
     let requests = state.time_requests.clone();
-    let resolved = spawn(move || requests.resolve(&id, true, crate::clock::now())).await?;
-    let Some(req) = resolved else {
+    let resolved = spawn(move || requests.approve(&id, given, crate::clock::now())).await?;
+    let Some(minutes) = resolved else {
         return Err(AppError::BadRequest("no such pending request".into()));
     };
 
     // Add the minutes to today's grant (the reset-if-not-today rule lives in DailyGrant).
     let today = crate::config::today();
-    let minutes = req.minutes;
     update_config(&state, |c| c.extra.add(today, minutes)).await?;
 
     state
@@ -2723,8 +2737,7 @@ pub async fn deny_time_request(
     Path(id): Path<String>,
 ) -> Result<Json<Value>, AppError> {
     let requests = state.time_requests.clone();
-    let resolved = spawn(move || requests.resolve(&id, false, crate::clock::now())).await?;
-    if resolved.is_none() {
+    if !spawn(move || requests.deny(&id, crate::clock::now())).await? {
         return Err(AppError::BadRequest("no such pending request".into()));
     }
     state.audit.record("time_request_denied", json!({}));

@@ -1496,6 +1496,100 @@ async fn child_status_reports_what_happened_to_the_request() {
     }
 }
 
+/// Approving gives the amount the parent chose, and what was asked for when they chose none.
+///
+/// The second half is what the phone app and a dashboard page opened before the update send: no body
+/// at all, and no `Content-Type` either.
+#[tokio::test]
+async fn approving_gives_the_amount_the_parent_chose() {
+    common::clear_of_midnight();
+    let dir = ScratchDir::new("approve-amount");
+    let mut state = test_state();
+    state.time_requests =
+        std::sync::Arc::new(nestwatch::timereq::TimeRequests::new(dir.join("req.jsonl")));
+    let granted_today = {
+        let config = state.config.clone();
+        move || {
+            config
+                .read()
+                .unwrap()
+                .extra
+                .for_day(nestwatch::config::today())
+        }
+    };
+    let app = app_with(state);
+    let cookie = login(&app, PASSWORD).await.expect("login");
+
+    let mut total = 0;
+    for (sent, given) in [
+        (Some(json!({ "minutes": 15 })), 15),
+        (Some(json!({ "minutes": 45 })), 45),
+        (Some(json!({})), 30),
+        (None, 30),
+    ] {
+        post_json(&app, "/time-request", None, json!({ "minutes": 30 })).await;
+        let queue = body_json(get(&app, "/api/time-requests", Some(&cookie)).await).await;
+        let uri = format!(
+            "/api/time-requests/{}/approve",
+            queue[0]["id"].as_str().expect("a pending request")
+        );
+        let res = match &sent {
+            Some(body) => post_json(&app, &uri, Some(&cookie), body.clone()).await,
+            None => {
+                let bare = Request::builder()
+                    .method("POST")
+                    .uri(&uri)
+                    .header(header::COOKIE, &cookie)
+                    .body(Body::empty())
+                    .unwrap();
+                app.clone().oneshot(bare).await.unwrap()
+            }
+        };
+        assert_eq!(res.status(), StatusCode::OK, "{sent:?}");
+        assert_eq!(body_json(res).await["minutes"], json!(given), "{sent:?}");
+        total += given;
+        assert_eq!(granted_today(), total, "added to today's budget: {sent:?}");
+        let child = body_json(get(&app, "/status", None).await).await;
+        assert_eq!(
+            child["request"],
+            json!({ "state": "approved", "minutes": given }),
+            "the child is told what was given: {sent:?}"
+        );
+    }
+}
+
+/// An amount the service refuses must not use the request up: the parent has to be able to try again.
+#[tokio::test]
+async fn a_refused_amount_leaves_the_request_waiting() {
+    common::clear_of_midnight();
+    let dir = ScratchDir::new("approve-refused");
+    let mut state = test_state();
+    state.time_requests =
+        std::sync::Arc::new(nestwatch::timereq::TimeRequests::new(dir.join("req.jsonl")));
+    let app = app_with(state);
+    let cookie = login(&app, PASSWORD).await.expect("login");
+    post_json(&app, "/time-request", None, json!({ "minutes": 30 })).await;
+    let queue = body_json(get(&app, "/api/time-requests", Some(&cookie)).await).await;
+    let uri = format!(
+        "/api/time-requests/{}/approve",
+        queue[0]["id"].as_str().expect("a pending request")
+    );
+
+    for minutes in [0, nestwatch::timereq::MAX_REQUEST_MINUTES + 1] {
+        let res = post_json(&app, &uri, Some(&cookie), json!({ "minutes": minutes })).await;
+        assert_eq!(res.status(), StatusCode::BAD_REQUEST, "{minutes} min");
+        let still = body_json(get(&app, "/api/time-requests", Some(&cookie)).await).await;
+        assert_eq!(still, queue, "after {minutes} min was refused");
+    }
+    let most = json!({ "minutes": nestwatch::timereq::MAX_REQUEST_MINUTES });
+    let res = post_json(&app, &uri, Some(&cookie), most).await;
+    assert_eq!(
+        res.status(),
+        StatusCode::OK,
+        "the most there is, is allowed"
+    );
+}
+
 /// A request that found the queue full is told so.
 ///
 /// It used to answer `{"ok":true}` like any other, so the child read *Sent* and waited for an answer
@@ -1585,7 +1679,7 @@ async fn todays_requests_outlive_a_restart_of_the_service() {
 /// out of range" has to guess what to try next. `assets/app.js` compensated by pinning the bound
 /// client-side, which is a second place for the constant to live and drift.
 ///
-/// Covers the four routes that grant minutes, including `POST /api/extra-time` and
+/// Covers the routes that grant minutes, including `POST /api/extra-time` and
 /// `POST /api/app-extra`, which are bounded by the same constant as the child's request endpoint
 /// and are easy to miss when reading for "the time-code ones". Not every `require_minutes` caller:
 /// the bedtime extension's bound is pinned in `curfew_extend.rs`, and the integration settings'
@@ -1610,6 +1704,12 @@ async fn a_rejected_amount_is_told_what_the_limit_actually_is() {
             "/time-request",
             None,
             json!({ "minutes": over_request, "reason": "" }),
+            nestwatch::timereq::MAX_REQUEST_MINUTES,
+        ),
+        (
+            "/api/time-requests/any/approve",
+            Some(cookie.as_str()),
+            json!({ "minutes": over_request }),
             nestwatch::timereq::MAX_REQUEST_MINUTES,
         ),
         (

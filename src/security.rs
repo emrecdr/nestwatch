@@ -87,7 +87,8 @@ pub fn throttle_key(ip: IpAddr) -> IpAddr {
 /// `/curfew/extend/undo` — so
 /// they never trigger the `Content-Type: application/json` preflight that protects the rest —
 /// a plain form POST reaches them with the cookie attached. The child owns an account on this
-/// PC and can serve such a page from it.
+/// PC and can serve such a page from it. (`.../approve` accepts a body and works without one, so it
+/// is one of them.)
 ///
 /// `Sec-Fetch-Site` distinguishes `same-origin` from `same-site`, which is exactly the
 /// distinction the cookie attribute can't make. Browsers forbid page scripts from setting any

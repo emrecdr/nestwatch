@@ -235,6 +235,51 @@ test("an answer is sent, said, and read back, with today's minutes after an appr
   }
 });
 
+test("an approval says how many minutes to give, and a denial does not", async () => {
+  const sent = [];
+  const app = loadApp({
+    fetch: async (url, { body, headers }) => {
+      sent.push([url.split("/").pop(), body, headers && headers["Content-Type"]]);
+      return { ok: false };
+    },
+  });
+  app.toast = () => {};
+  app.loadTimeRequests = () => {};
+  await app.resolveTimeRequest("req-1", "approve", 15);
+  await app.resolveTimeRequest("req-1", "deny", 15);
+  assert.deepEqual(sent, [
+    ["approve", '{"minutes":15}', "application/json"],
+    ["deny", undefined, undefined],
+  ]);
+});
+
+test("a request is offered as asked, until another amount is chosen for it", () => {
+  const app = loadApp();
+  const [first, second] = [{ id: "r1", minutes: 30 }, { id: "r2", minutes: 20 }];
+  assert.equal(app.minutesToGive(first), 30);
+
+  // A string, because that is what a <select> hands over.
+  app.chooseMinutes("r1", "15");
+  assert.equal(app.minutesToGive(first), 15);
+  assert.equal(app.minutesToGive(second), 20, "the choice belongs to one request");
+
+  // The list is read again every minute, and brings new objects for the same requests.
+  assert.equal(app.minutesToGive({ id: "r1", minutes: 30 }), 15, "kept when the list is read again");
+});
+
+test("the amounts on offer include the one that was asked for, in order and once", () => {
+  const app = loadApp();
+  const offered = (minutes) => Array.from(app.amountsToGive({ id: "r", minutes }));
+  const usual = offered(30);
+  assert.ok(usual.includes(15) && usual.includes(60), "less and more than was asked");
+  assert.deepEqual(usual, [...new Set(usual)].sort((a, b) => a - b));
+  assert.deepEqual(offered(60), usual, "an amount already offered is not listed twice");
+  const odd = offered(25);
+  assert.deepEqual(odd, [...usual, 25].sort((a, b) => a - b));
+  assert.deepEqual(offered(240), [...usual, 240], "the most a child can ask for");
+  assert.ok(usual[0] >= 1 && usual.at(-1) <= 240, "the service takes every one of them");
+});
+
 test("an answer that never reached the PC says so", async () => {
   const toasts = [];
   const app = loadApp({ fetch: async () => { throw new TypeError("offline"); } });
@@ -630,6 +675,7 @@ test("resetSessionData clears every field holding fetched data", () => {
   a.today = { used_mins: 90 };
   a.todayAsked = true;
   a.timeRequests = [{ id: "r1" }];
+  a.chooseMinutes("r1", 15);
   a.requestsAsked = true;
   a.audit = [{ event: "login" }];
   a.usage = [{ event: "lock" }];
@@ -649,6 +695,7 @@ test("resetSessionData clears every field holding fetched data", () => {
   assert.equal(a.today, null);
   assert.equal(a.todayAsked, false);
   assert.equal(a.timeRequests, null, "unknown again, not an empty queue");
+  assert.equal(a.minutesToGive({ id: "r1", minutes: 30 }), 30, "no choice left from before");
   assert.equal(a.requestsAsked, false);
   assert.equal(a.audit.length, 0);
   assert.equal(a.usage.length, 0);
@@ -4300,8 +4347,9 @@ test("the screenshot box is small on a phone until there is a picture to show", 
 test("small buttons grow under a finger", READS_SOURCE, () => {
   const css = asset("app.css");
   const coarse = [...css.matchAll(/@media \(pointer:\s*coarse\)\{((?:[^{}]*\{[^{}]*\})*)\}/g)].map((m) => m[1]).join("");
-  const size = coarse.match(/\.btn-xs,\.btn-sm\{--size:([\d.]+)rem/);
+  const size = coarse.match(/\.btn-xs,\.btn-sm,\.select-sm\{--size:([\d.]+)rem/);
   assert.ok(size && Number(size[1]) >= 2.25, `small buttons are ${size?.[1] ?? "not resized"} on a touch screen`);
+  assert.match(coarse, /\.select-sm\{--font-size:1rem\}/, "an iPhone zooms in on smaller text than this");
   assert.match(coarse, /\.btn-xs:not\(\.join-item\)\{min-width:2\.75rem\}/, "wide enough to tell +15 from +30");
 });
 

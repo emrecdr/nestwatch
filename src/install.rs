@@ -2705,6 +2705,41 @@ mod tests {
         );
     }
 
+    /// A folder locked the way `install` locks the data folder still lets the service delete old
+    /// requests from it.
+    ///
+    /// Deleting replaces the file, and removes the rotated copy, where every other write to this
+    /// queue only appends. The service runs as SYSTEM and this runs as an administrator, and the lock
+    /// gives both the same rights. So it needs an elevated console, which the CI runner has.
+    #[cfg(windows)]
+    #[test]
+    fn old_requests_can_be_deleted_inside_the_locked_folder() {
+        assert!(is_elevated(), "run the tests from an elevated console");
+        let dir = crate::testutil::ScratchDir::new("install-locked");
+        harden_acl(dir.path()).expect("lock the folder");
+        let path = dir.join("time_requests.jsonl");
+        let old = "{\"ts\":\"2025-12-24T18:00:00.000Z\",\"event\":\"requested\",\"id\":\"old\",\
+                   \"minutes\":30,\"reason\":\"a year ago\"}\n";
+        std::fs::write(&path, old).unwrap();
+        std::fs::write(path.with_extension("jsonl.1"), old).unwrap();
+
+        let queue = crate::timereq::TimeRequests::new(path.clone());
+        let today = queue
+            .submit(20, "today", crate::clock::now())
+            .expect("room for one more");
+        let gone = queue
+            .forget_before_today(crate::clock::now())
+            .expect("the file can be replaced");
+
+        assert_eq!(gone, 1);
+        let left = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            left.contains(&today) && !left.contains("a year ago"),
+            "{left}"
+        );
+        assert!(!path.with_extension("jsonl.1").exists());
+    }
+
     /// The machine name is the address that survives a DHCP lease change, and the printed block
     /// has to say which line that is.
     ///

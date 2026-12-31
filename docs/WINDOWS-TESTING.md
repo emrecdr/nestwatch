@@ -1429,7 +1429,8 @@ on the PC.
 ### H19. Requests end at midnight (new in 0.14.3)
 
 A request nobody answers is ignored from midnight on and its row is deleted. Both are tested on every
-platform; what only the PC can show is the file being replaced inside its locked folder, and a real
+platform, and the Windows runner also deletes one inside a folder locked as `install` locks the data
+folder. What is left for the PC is the service itself doing it, as SYSTEM and by the clock, and a real
 phone showing the buttons.
 
 - [ ] **An unanswered request is gone the next day, from the disk too.** As him, send a request with

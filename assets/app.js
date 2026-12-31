@@ -336,6 +336,7 @@ const UI = {
     minutes: "Minutes",
     approve: "Approve",
     deny: "Deny",
+    minutesToGive: "Minutes to give",
     approveAddsPcTime: "Approving adds the minutes to the whole PC, not to one app. To give one app or group more time, use “More today” under it in today's screen time.",
     timeCodes: "Time codes",
     generateAOneTimeCode: "Generate a one-time code worth N minutes and hand it over — it's redeemed on the child's page, even while you're away.",
@@ -703,6 +704,7 @@ const UI = {
     minutes: "Minuten",
     approve: "Goedkeuren",
     deny: "Weigeren",
+    minutesToGive: "Aantal minuten dat je geeft",
     approveAddsPcTime: "Goedkeuren telt de minuten op bij de hele pc, niet bij één app. Wil je één app of groep meer tijd geven, gebruik dan “Meer vandaag” eronder bij de schermtijd van vandaag.",
     timeCodes: "Tijdcodes",
     generateAOneTimeCode: "Maak een eenmalige code ter waarde van N minuten en geef die door — hij wordt ingewisseld op de pagina van je kind, ook als jij weg bent.",
@@ -1073,6 +1075,7 @@ const UI = {
     minutes: "Dakika",
     approve: "Onayla",
     deny: "Reddet",
+    minutesToGive: "Verilecek süre",
     approveAddsPcTime: "Onaylamak dakikaları tek bir uygulamaya değil, bütün bilgisayara ekler. Tek bir uygulamaya ya da gruba daha fazla süre vermek için, bugünkü ekran süresinde onun altındaki “Bugün daha fazla” düğmelerini kullanın.",
     timeCodes: "Süre kodları",
     generateAOneTimeCode: "N dakika değerinde tek kullanımlık bir kod oluşturup verin — siz yokken bile çocuğunuzun sayfasında kullanılabilir.",
@@ -1560,6 +1563,9 @@ function app() {
     // renders for the few hundred milliseconds before the first response and the card flashes a
     // failure notice on every page load — the same trade `todayAsked` exists to make.
     requestsAsked: false,
+    // The amount a parent picked for a waiting request, by its id. Not on the row itself, because the
+    // list is read again every minute and brings new rows, and the choice would go back with them.
+    chosenMinutes: {},
     codes: [],
     loadingCodes: false,
     newCodeMins: 30,
@@ -2821,6 +2827,7 @@ function app() {
       this.today = null;
       this.todayAsked = false;
       this.timeRequests = null;
+      this.chosenMinutes = {};
       this.requestsAsked = false;
       this.audit = [];
       this.usage = [];
@@ -3547,6 +3554,16 @@ function app() {
     // orders, which is deliberate: the list is read from the top, the chart from the left.
     get stDaysNewestFirst() { return this.screentime.days.slice().reverse(); },
     get timeRequestRows() { return this.timeRequests || []; },
+    // What Approve gives for this request: the amount asked for, until the parent picks another.
+    minutesToGive(r) { return this.chosenMinutes[r.id] ?? r.minutes; },
+    chooseMinutes(id, minutes) { this.chosenMinutes[id] = Number(minutes); },
+    // A short list to pick from and not a number to type: on a phone that is two taps and no
+    // keyboard, and it cannot hold an amount the service refuses. More than this is what the +15 /
+    // +30 / +60 under today's screen time are for.
+    amountsToGive(r) {
+      const usual = [5, 10, 15, 20, 30, 45, 60, 90, 120];
+      return [...new Set([...usual, r.minutes])].sort((a, b) => a - b);
+    },
     requestBadgeCount() {
       const n = this.requestCount();
       return n === null ? "?" : n;
@@ -4604,11 +4621,14 @@ function app() {
     // control, and it is not hypothetical; it happened while exercising this page, and the log
     // recorded an approval for a request that had been denied. Anything not exactly "approve"
     // now denies.
-    async resolveTimeRequest(id, decision) {
+    //
+    // `minutes` is how many to give, and only an approval sends it.
+    async resolveTimeRequest(id, decision, minutes) {
       const approve = decision === "approve";
       const verb = approve ? "approve" : "deny";
       try {
-        const r = await fetch(`/api/time-requests/${id}/${verb}`, { method: "POST" });
+        const url = `/api/time-requests/${id}/${verb}`;
+        const r = await (approve ? this.postJSON(url, { minutes }) : fetch(url, { method: "POST" }));
         if (r.ok) {
           const j = await r.json().catch(() => ({}));
           this.toast(approve ? `Granted ${j.minutes ?? ""} min` : "Denied", "success");

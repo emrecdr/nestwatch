@@ -7,6 +7,15 @@ A released entry is normally left alone; `git` holds what it said. The one excep
 replaces, because a reader meeting it under a released heading has no way to know a later entry
 retracts it. `0.6.0`'s integration note is the first and so far only case.
 
+## [Unreleased]
+
+### Added
+
+- **You choose how many minutes to give.** Each waiting request has a list of amounts beside Approve,
+  set to what your child asked for. Pick another to give less or more; leave it, and approving is one
+  tap, as before. Your child's page says how many minutes were given, not how many were asked for.
+  The phone app has no such list and still gives what was asked for.
+
 ## [0.14.3] — 2026-12-29
 
 ### Changed

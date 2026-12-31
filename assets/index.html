@@ -264,8 +264,16 @@
                       </p>
                       <p class="text-sm wrap-anywhere" x-show="r.reason" x-text="r.reason"></p>
                     </div>
-                    <div class="flex shrink-0 gap-2">
-                      <button class="btn btn-success btn-sm flex-1" @click="resolveTimeRequest(r.id, 'approve')" x-text="t('approve')"></button>
+                    <div class="flex shrink-0 flex-wrap gap-2 sm:flex-nowrap">
+                      <!-- Set to what was asked for, so approving that is still one tap. On a phone it
+                           has a line of its own: beside the Dutch buttons the amount was cut off. -->
+                      <select class="select select-sm w-full sm:w-32" :aria-label="t('minutesToGive')"
+                              @change="chooseMinutes(r.id, $event.target.value)">
+                        <template x-for="m in amountsToGive(r)" :key="m">
+                          <option :value="m" :selected="m === minutesToGive(r)" x-text="fmtDuration(m)"></option>
+                        </template>
+                      </select>
+                      <button class="btn btn-success btn-sm flex-1" @click="resolveTimeRequest(r.id, 'approve', minutesToGive(r))" x-text="t('approve')"></button>
                       <button class="btn btn-error btn-sm flex-1" @click="resolveTimeRequest(r.id, 'deny')" x-text="t('deny')"></button>
                     </div>
                   </li>

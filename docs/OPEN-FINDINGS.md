@@ -98,7 +98,8 @@ track record.
 **0.14.3 adds no Windows-only code.** Measured with `git diff v0.14.2..HEAD`: of the lines added
 under `src/`, none is in a module that compiles only on Windows or in a `#[cfg(windows)]` item of a
 shared file. What reaches the PC is the daily delete of old time requests, which replaces a file
-inside the locked data folder. §H19 checks that it can.
+inside the locked data folder. `old_requests_can_be_deleted_inside_the_locked_folder` does that on the
+Windows runner, as an administrator; §H19 checks the service doing it, as SYSTEM.
 
 **0.14.2 changes one Windows-only module and adds none.** Measured with `git diff v0.14.1..v0.14.2`:
 `watcher.rs` hands each look at the screen to `foreground::Trackers` instead of deciding there which
