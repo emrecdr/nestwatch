@@ -74,7 +74,7 @@ before the date on this line: this one bounds only how long ago every entry was 
 
 ## Release state
 
-**`v0.15.0`, published 2026-12-31.** Everything below is open against a release that is on the
+**`v0.16.0`, published 2027-01-01.** Everything below is open against a release that is on the
 download page, not against unreleased work — which is what makes the list worth keeping honest
 rather than tidy.
 
@@ -95,7 +95,13 @@ are the same three that were green when `install` failed on real hardware and ag
 the reason the section below exists and the reason the checklist is the only method here with a
 track record.
 
-**0.15.0 adds no Windows-only code that ships.** Measured with `git diff v0.14.3..HEAD`: of the lines
+**0.16.0 adds Windows-only code, the first release since 0.14.0 to do so.** Measured with `git diff
+v0.15.0..HEAD`: `notice/window.rs` is new and compiles only on Windows, and `session.rs` starts it as
+`helper --notice`, waits for its answer and falls back to the message box. A test on the Windows
+runner opens two messages and closes them. What no test reaches is the service, as SYSTEM, opening
+one on the desktop of the child's session, which is what §H20 is for.
+
+**0.15.0 adds no Windows-only code that ships.** Measured with `git diff v0.14.3..v0.15.0`: of the lines
 added under `src/`, the only ones in a `#[cfg(windows)]` item are a test's, the one named below. The
 amount a parent gives is chosen on the page and paid by code every platform runs.
 

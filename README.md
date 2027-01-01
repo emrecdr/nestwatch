@@ -457,27 +457,29 @@ warns if the compiler and the pin disagree).
    verified on an actual machine**: see [`docs/WINDOWS-TESTING.md`](docs/WINDOWS-TESTING.md).
    Every serious bug this project has had lived in this tier.
 
-**Where the current release stands.** `v0.15.0` (2026-12-31) is the newest published release. It
-lets you choose how many minutes to give when you approve a request. `v0.14.3` (2026-12-29) ends a
-request for more time at midnight and deletes it, puts Approve and Deny in sight on a phone, and has
-the child's page say where a request stands. `v0.14.2` (2026-12-22) counts a video nobody touches
-toward a limit on its page, makes faint and coloured text readable in both themes, and puts waiting
-requests and *Today's screen time* at the top of the dashboard. `v0.14.1`, of the same day, lets you
-keep your password with Enter when you update, replaces a recovery code the moment it is used,
-finishes an interrupted `install --forgot-password`, and has the service put its lock back in two
-more cases; a warning now says the minutes there are. `v0.14.0` (2026-12-17) shows what he does on
-the PC by day, week and month on a new **Activity** card, which replaces the Screen time card. It
-locks the service, so a child who is a Windows administrator cannot simply stop or remove it, and
-asks for your dashboard password, or the one-time recovery code `install` prints, before an existing
-setup is changed or removed; `install --forgot-password` is the way back with neither. And an app's
-own limit, a `*` limit and a group now warn at 15, 5 and 1 minutes before they close an app.
-`v0.13.0` (2026-12-01) gave one app or one group extra time for today only, from its row on the
-Today card: your saved limit is not changed, and at midnight the usual one is back by itself.
-`v0.12.1` (2026-11-18) stopped an injected `<style>` element applying on the dashboard and published
-the certificate-renewal threshold the phone app warns at; the rest is `v0.12.0`'s, of the same day.
-A name in the blocklist or a per-app limit can now reach every match: `*roblox*` covers every
-program with Roblox in its name and every browser page that has it, while a name without a `*` is
-still one program, and the line under each name shows what it reaches. A limit set after the play
+**Where the current release stands.** `v0.16.0` (2027-01-01) is the newest published release. After
+you give more time it names any other limit that still closes an open app, with a button to raise
+it, and it shows messages in the bottom right corner of his screen instead of the middle. `v0.15.0`
+(2026-12-31) lets you choose how many minutes to give when you approve a request. `v0.14.3`
+(2026-12-29) ends a request for more time at midnight and deletes it, puts Approve and Deny in sight
+on a phone, and has the child's page say where a request stands. `v0.14.2` (2026-12-22) counts a
+video nobody touches toward a limit on its page, makes faint and coloured text readable in both
+themes, and puts waiting requests and *Today's screen time* at the top of the dashboard. `v0.14.1`,
+of the same day, lets you keep your password with Enter when you update, replaces a recovery code
+the moment it is used, finishes an interrupted `install --forgot-password`, and has the service put
+its lock back in two more cases; a warning now says the minutes there are. `v0.14.0` (2026-12-17)
+shows what he does on the PC by day, week and month on a new **Activity** card, which replaces the
+Screen time card. It locks the service, so a child who is a Windows administrator cannot simply stop
+or remove it, and asks for your dashboard password, or the one-time recovery code `install` prints,
+before an existing setup is changed or removed; `install --forgot-password` is the way back with
+neither. And an app's own limit, a `*` limit and a group now warn at 15, 5 and 1 minutes before they
+close an app. `v0.13.0` (2026-12-01) gave one app or one group extra time for today only, from its
+row on the Today card: your saved limit is not changed, and at midnight the usual one is back by
+itself. `v0.12.1` (2026-11-18) stopped an injected `<style>` element applying on the dashboard and
+published the certificate-renewal threshold the phone app warns at; the rest is `v0.12.0`'s, of the
+same day. A name in the blocklist or a per-app limit can now reach every match: `*roblox*` covers
+every program with Roblox in its name and every browser page that has it, while a name without a `*`
+is still one program, and the line under each name shows what it reaches. A limit set after the play
 counts the play, and saving one that is already used up asks first. A scheduled routine that will
 start below what has been used is counted down to; pausing the rules past midnight no longer locks
 the PC the next morning; undoing a later bedtime keeps its warning; `doctor` no longer calls the
@@ -504,6 +506,14 @@ covers it on the PC. `v0.14.3` adds no Windows-only code: requests end at midnig
 are deleted in code every platform runs and tests, and §H19 checks it in the PC's own data folder.
 `v0.15.0` adds none either, but a test: the Windows runner deletes old rows inside a folder locked as
 `install` locks that one.
+
+**`v0.16.0` adds Windows-only code, the first since `v0.14.0`.** Measured with `git diff
+v0.15.0..v0.16.0` rather than asserted: a new module that compiles only on Windows,
+`notice/window.rs` (359 lines before its test), opens the message window and draws it, and
+`session.rs` starts it in the child's session and falls back to the old message box. Where a message
+goes, how it is handed over and how long it may take live in `notice.rs`, which is tested on every
+platform. The window has run under Wine and its test runs on the Windows runner; the service opening
+it on a real PC is §H20's to show.
 
 **`v0.12.0` adds no Windows-only code, nor do `v0.12.1` and `v0.13.0`, and `v0.12.0` leans harder on
 what `v0.11.0` added.** Measured with `git diff v0.11.1..v0.12.0` rather than asserted: of the 3,384
