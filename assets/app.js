@@ -454,6 +454,9 @@ const UI = {
     tCouldNotUndoBedtime: "Could not take the later bedtime back",
     tGrantedMinutes: "Granted +{} min",
     tAppExtraGranted: "{}: +{} min today",
+    stillCloses: "{} still closes within {} min. It has its own limit.",
+    staysClosed: "{} stays closed today. Its own limit is used up.",
+    tSavedButRoutineRuns: "The routine “{}” is running now, so these limits start when it ends. To give more time now, use “{}”.",
     tMinLeft: "{} min left",
     tLimitMinLeft: "{}: {} min left",
     tTodaysExtraTakenBack: "{}: back to the usual limit",
@@ -822,6 +825,9 @@ const UI = {
     tCouldNotUndoBedtime: "Kon de latere bedtijd niet terugdraaien",
     tGrantedMinutes: "+{} min toegekend",
     tAppExtraGranted: "{}: +{} min vandaag",
+    stillCloses: "{} sluit toch binnen {} min. Er geldt een eigen limiet.",
+    staysClosed: "{} blijft vandaag dicht. De eigen limiet is op.",
+    tSavedButRoutineRuns: "De routine “{}” loopt nu, dus deze limieten gaan in als die afloopt. Wil je nu meer tijd geven, gebruik dan “{}”.",
     tMinLeft: "nog {} min",
     tLimitMinLeft: "{}: nog {} min",
     tTodaysExtraTakenBack: "{}: terug naar de gewone limiet",
@@ -1193,6 +1199,9 @@ const UI = {
     tCouldNotUndoBedtime: "Daha geç yatma geri alınamadı",
     tGrantedMinutes: "+{} dk verildi",
     tAppExtraGranted: "{}: bugün +{} dk",
+    stillCloses: "{} yine de {} dk içinde kapanacak. Kendi sınırı var.",
+    staysClosed: "{} bugün kapalı kalacak. Kendi sınırı doldu.",
+    tSavedButRoutineRuns: "“{}” rutini şu anda çalışıyor; bu sınırlar rutin bitince başlar. Şimdi daha fazla süre vermek için “{}” düğmelerini kullanın.",
     tMinLeft: "{} dk kaldı",
     tLimitMinLeft: "{}: {} dk kaldı",
     tTodaysExtraTakenBack: "{}: normal sınıra döndü",
@@ -1577,6 +1586,9 @@ function app() {
     pwNew: "",
     savingPw: false,
     toasts: [],
+    // What still closes after more time was given: the minutes given and the limits that would end
+    // before they are used, or null. See `checkStillCloses`.
+    closing: null,
     version: "",
     latestVersion: "",
     latestUrl: "",
@@ -2072,6 +2084,14 @@ function app() {
         if (r.ok) {
           this.toast(this.t("tRulesSaved"), "success");
           this.loadToday(); // keep the Today card (budget/paused badge) in sync
+          const j = await r.json().catch(() => ({}));
+          if (j.routine) {
+            const button = this.t("addBonusTimeToday").replace(":", "");
+            this.toast(this.tf("tSavedButRoutineRuns", j.routine, button), "warning", this._limitNoteMs);
+          } else if (j.gained_mins > 0) {
+            // A limit switched off gains the whole day; an hour is as far ahead as is worth a word.
+            this.checkStillCloses(Math.min(j.gained_mins, 60));
+          }
         } else if (r.status === 400) {
           this.toast(await this.rejection(r, this.t("tCouldNotSaveRules")), "error");
         } else {
@@ -2825,6 +2845,7 @@ function app() {
       this.policyMsg = "";
       this.processes = [];
       this.today = null;
+      this.closing = null;
       this.todayAsked = false;
       this.timeRequests = null;
       this.chosenMinutes = {};
@@ -3320,6 +3341,66 @@ function app() {
       }
     },
 
+    pause(ms) {
+      return new Promise((done) => { setTimeout(done, ms); });
+    },
+
+    // How long the PC gets to look at what is open before it is asked. It checks at once when time
+    // is given, and this is several times what that check takes.
+    _closingCheckMs: 500,
+
+    // After `mins` were given: which other limits still close something before they are used?
+    //
+    // Every limit is separate, so time given to the PC, to bedtime or to one app leaves an app's
+    // own limit and its group's where they were. A parent gave time, saw "Granted", and watched
+    // the game close seconds later. This names what will close, with the button that raises it.
+    //
+    // Judged on figures read again after the change, never on the ones on screen: those are from
+    // before it, and would name the very limit just raised. If they cannot be read, nothing is said.
+    async checkStillCloses(mins) {
+      await this.pause(this._closingCheckMs);
+      if (!(await this.loadToday())) return;
+      const ending = this.limitRows().filter((l) => this.endsWithin(l.row, mins));
+      this.closing = { mins, keys: ending.map((l) => l.key) };
+    },
+
+    // Every app limit and app group on the Today card. Asked only once there are figures.
+    limitRows() {
+      const of = (kind, rows) => rows.map((row) => ({ kind, row, key: `${kind}:${row.name}` }));
+      return [...of("app", this.today.per_app), ...of("group", this.today.groups)];
+    },
+
+    // Whether a limit closes an open app before `mins` more are used, or has closed it already.
+    // `open` is there only while the PC sees one of the limit's apps running: a limit nobody is
+    // using is no reason to interrupt.
+    endsWithin(row, mins) {
+      const left = row.limit_mins - row.used_mins;
+      return left <= 0 || (!!row.open && left < mins);
+    },
+
+    // The limits to show, worded. The set is the one the check found, but each is judged again on
+    // today's figures, so one that is raised goes by itself.
+    stillCloses() {
+      if (!this.closing || !this.authed || this.isPaused) return [];
+      const { mins, keys } = this.closing;
+      return this.limitRows()
+        .filter((l) => keys.includes(l.key) && this.endsWithin(l.row, mins))
+        .map(({ kind, row, key }) => {
+          const left = row.limit_mins - row.used_mins;
+          const who = this.closesLabel(kind, row);
+          const text = left > 0 ? this.tf("stillCloses", who, left) : this.tf("staysClosed", who);
+          return { key, kind, name: row.name, mins, text };
+        });
+    },
+
+    // A group's name, or a `*` limit's, does not say which program is meant, so the open ones are
+    // added. An app's own limit is the program.
+    closesLabel(kind, row) {
+      const name = this.limitName(kind, row.name);
+      const shared = kind === "group" || row.name.includes("*");
+      return shared && row.open ? `${name} (${row.open.map((a) => this.appLabel(a)).join(", ")})` : name;
+    },
+
     // POST a JSON body; the caller inspects the returned Response for status handling.
     postJSON(url, body) {
       return fetch(url, {
@@ -3423,12 +3504,13 @@ function app() {
     loadAudit() { return this.loadList("/api/audit", "audit", "loadingAudit", this.t("tFailedLoadAccessLog")); },
     loadUsage() { return this.loadList("/api/usage", "usage", "loadingUsage", this.t("tFailedLoadUsageHistory")); },
     async loadToday() {
-      await this.loadList("/api/usage/today", "today", "loadingToday");
+      const arrived = await this.loadList("/api/usage/today", "today", "loadingToday");
       // Set even when the fetch failed: loadList swallows that error, and a failure is exactly
       // when the staleness warning needs to be reachable. Whether the figures *arrived* needs no
       // flag beside it — `today` is null until they do, and stays at its last real value if a
       // later refresh fails, which is stale rather than imaginary and already has its own warning.
       this.todayAsked = true;
+      return arrived;
     },
     // Choose a theme. "auto" clears the override and follows the device again.
     setTheme(theme) {
@@ -4443,6 +4525,7 @@ function app() {
           this.toast(this.tf("tBedtimePushedBack", mins), "success");
           // Screen time can still stop them tonight even though bedtime no longer will.
           this.noteOtherLimit(j);
+          this.checkStillCloses(mins);
           this.loadCurfew();
         } else if (r.status === 400) {
           this.toast(await this.rejection(r, this.t("tCouldNotExtendBedtime")), "error");
@@ -4487,6 +4570,7 @@ function app() {
           this.noteOtherLimit(await r.json().catch(() => ({})));
           this.loadToday();
           this.loadUsage();
+          this.checkStillCloses(mins);
         } else if (r.status === 400) {
           this.toast(await this.rejection(r, this.t("tCouldNotGrantTime")), "error");
         } else {
@@ -4540,6 +4624,8 @@ function app() {
           this.noteOtherLimit(await r.json().catch(() => ({})));
           this.loadToday();
           this.loadUsage();
+          // Taking a raise back sends no minutes, and gives nothing to ask about.
+          if (body.minutes) this.checkStillCloses(body.minutes);
         } else if (r.status === 400 || r.status === 404) {
           this.toast(await this.rejection(r, failed), "error");
         } else {
@@ -4634,7 +4720,10 @@ function app() {
           this.toast(approve ? `Granted ${j.minutes ?? ""} min` : "Denied", "success");
           if (approve) this.noteOtherLimit(j);
           this.loadTimeRequests();
-          if (approve) this.loadUsage();
+          if (approve) {
+            this.loadUsage();
+            this.checkStillCloses(j.minutes);
+          }
         } else {
           // 400 is the server saying nothing with that id is waiting: answered on another device, or
           // its day is over. Either way the row on screen is wrong, so the list is read again.

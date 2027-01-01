@@ -1934,6 +1934,25 @@
 
     <!-- ── Toasts ───────────────────────────────────────────────────── -->
     <div class="toast toast-end">
+      <!-- What another limit still closes after more time was given. Here rather than on the Today
+           card because time is given from four places on this page, and the parent is looking at
+           whichever one they used. Unlike a toast it stays until it is answered or closed: it holds
+           buttons, and one that leaves while a thumb is on its way is worse than none. -->
+      <template x-if="stillCloses().length">
+        <div role="status" class="alert alert-warning alert-vertical justify-items-stretch text-start">
+          <!-- Scrolls on its own: with many limits it would otherwise grow past the top of a phone. -->
+          <ul class="flex max-h-[50vh] flex-col gap-3 overflow-y-auto">
+            <template x-for="c in stillCloses()" :key="c.key">
+              <li class="flex flex-col items-start gap-1">
+                <span class="wrap-anywhere" x-text="c.text"></span>
+                <button class="btn btn-sm" @click="grantAppExtra(c.kind, c.name, c.mins)"
+                        :disabled="grantingAppExtra" x-text="moreTodayLabel(c.kind, c.name, c.mins)"></button>
+              </li>
+            </template>
+          </ul>
+          <button class="btn btn-ghost btn-sm justify-self-end text-warning-content" @click="closing = null" x-text="t('close')"></button>
+        </div>
+      </template>
       <template x-for="t in toasts" :key="t.id">
         <div class="alert" :class="t.cls" x-text="t.msg"></div>
       </template>

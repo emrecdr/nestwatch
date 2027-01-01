@@ -208,6 +208,8 @@ fn usage_today() {
         ..Rules::default()
     };
     let usage = Usage {
+        per_app_open: BTreeMap::new(),
+        per_group_open: BTreeMap::new(),
         day: Some(day),
         total_secs: 3_300,
         // Where the enforcer counts a limit named `minecraft`: a name without a `*` is one program,
@@ -259,6 +261,8 @@ fn usage_today() {
         ..Rules::default()
     };
     let unwatched = Usage {
+        per_app_open: BTreeMap::new(),
+        per_group_open: BTreeMap::new(),
         day: None,
         total_secs: 600,
         per_app_secs: BTreeMap::new(),

@@ -7,6 +7,28 @@ A released entry is normally left alone; `git` holds what it said. The one excep
 replaces, because a reader meeting it under a released heading has no way to know a later entry
 retracts it. `0.6.0`'s integration note is the first and so far only case.
 
+## [Unreleased]
+
+### Added
+
+- **After you give more time, the dashboard says what still closes.** Every limit is separate: extra
+  time for the PC, a later bedtime or an approved request leaves an app's own limit and its group's
+  where they were, so a game could close seconds after you extended the day. Now a notice names each
+  limit that would close an open app before the minutes you gave are used, or that is used up already,
+  with a button that raises that one by the same minutes. It stays until you use it or close it. It
+  also appears after you save the limits form with a higher limit. The phone app does not show it.
+- **Saving limits while a scheduled routine is running says so.** They start when the routine ends,
+  and until now the page said only "Rules saved".
+
+### Changed
+
+- **Messages on your child's screen appear in the bottom right corner.** They used to open in the
+  middle, over the game, and took the keyboard, so the next key closed them unread. Now they stay
+  above other windows without interrupting: your child can go on typing or playing, and a click on
+  the message closes it. They still leave after thirty seconds, and two at once stack. While a game
+  has the screen to itself (exclusive full screen) nothing can appear over it, so there the old box
+  in the middle is still used. Windows' own shutdown notice is not Nestwatch's and has not moved.
+
 ## [0.15.0] — 2026-12-31
 
 ### Added

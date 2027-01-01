@@ -84,12 +84,12 @@ and `clippy -D warnings` on Linux and on a `windows-latest` runner, cross-compil
 binary attestation.
 
 What it was **not** verified by: running on the machine it is for. Section H of
-[WINDOWS-TESTING.md](WINDOWS-TESTING.md) carries 103 items across §H1–§H19, 0.11.0's words on app
+[WINDOWS-TESTING.md](WINDOWS-TESTING.md) carries 107 items across §H1–§H20, 0.11.0's words on app
 groups brought seven more in §D2b, and of all those only §H16, the service lock, has been reported
 run on Windows (2026-12-22, as a whole, on 0.14.0). Which features they cover and what each release
 added is told once, in that section's preamble, rather than repeated here. Worth stating exactly:
 **no commit in this repository's history has ever recorded a ticked item in that file**, in any
-section, so all 281 boxes it carries are still open. The three gates that were green when it shipped
+section, so all 285 boxes it carries are still open. The three gates that were green when it shipped
 are the same three that were green when `install` failed on real hardware and again when
 `remove_file` turned out not to be exclusive. That is not an argument for distrusting them; it is
 the reason the section below exists and the reason the checklist is the only method here with a
@@ -515,9 +515,9 @@ this project's guesses have been wrong before.
 
 ### O104 · Everything this service says to the child evaporates after thirty seconds
 
-Every message the child receives goes through `control::notify`, which on Windows is
-`WTSSendMessageW` with `NOTIFY_TIMEOUT_SECS = 30`. The box appears over whatever they are doing and
-dismisses itself. That is right for a countdown — *five minutes left* is worthless once it is
+Every message the child receives goes through `control::notify`, which on Windows opens a window in
+the corner of their screen for `notice::LIFETIME`, or a message box for as long when that cannot
+open. It appears over whatever they are doing and dismisses itself. That is right for a countdown — *five minutes left* is worthless once it is
 false — and wrong for the two newest callers.
 
 **The practice reminder is rationed to one a day** (`probe.rs`), so if he is away from the desk
@@ -529,14 +529,13 @@ kitchen. Both are notes rather than alarms, and a note that cannot be read later
 Action Center and stays there until dismissed, which is exactly the property both callers want.
 Microsoft's documentation is explicit that a Session 0 service cannot raise one: toasts require a
 process running in the user's session, registered as a notification source with an AppUserModelID
-and a Start Menu shortcut. This codebase already *has* a user-session process — the helper that
-captures the screen and watches the foreground — so the missing pieces are the registration, a
-fourth helper subcommand, and a decision about what happens on a machine where the registration
-failed.
+and a Start Menu shortcut. This codebase already *has* a user-session process for messages —
+`helper --notice`, which opens the window in the corner — so the missing pieces are the registration
+and a decision about what happens on a machine where the registration failed.
 
-**Raising the timeout is not the fix and should not be mistaken for one.** A modal box that sits
-there for ten minutes is worse than one that clears: it blocks the desktop it is covering, and the
-child's only move is to dismiss it unread. The choice is *persist somewhere else*, not *persist
+**Raising the timeout is not the fix and should not be mistaken for one.** A message that sits
+there for ten minutes is worse than one that clears: it covers part of the game, and the child's
+only move is to dismiss it unread. The choice is *persist somewhere else*, not *persist
 harder here*.
 
 **What makes this worth a finding rather than a wish:** the two newest callers were designed around

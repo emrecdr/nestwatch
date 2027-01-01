@@ -102,6 +102,32 @@ fn nestwatch(data: &Path, args: &[&str]) -> Ran {
     finish(command(data, args), &args.join(" "))
 }
 
+/// `helper --notice` answers once its window is on the screen, and stays after answering.
+///
+/// The service waits for exactly this answer before it decides that no message box is needed.
+#[cfg(windows)]
+#[test]
+fn the_corner_message_answers_once_it_is_shown_and_stays() {
+    use std::io::Write;
+
+    let dir = ScratchDir::new("cli-notice");
+    let mut cmd = command(dir.path(), &["helper", "--notice"]);
+    let mut child = spawn(cmd.stdin(Stdio::piped()));
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(br#"{"title":"Screen time","body":"15 minutes left."}"#)
+        .expect("the helper reads its input");
+    let mut said = [0; 6];
+    let read = child.stdout.take().unwrap().read_exact(&mut said);
+    let still_open = child.try_wait().expect("waiting on the binary").is_none();
+    let _ = child.kill();
+    read.expect("the helper answers");
+    assert_eq!(&said, b"shown\n");
+    assert!(still_open, "it closed as soon as it had answered");
+}
+
 /// The program answers for its own build. Any command would show that the binary dispatches at
 /// all; this one also has nothing else to get wrong.
 #[test]
@@ -113,6 +139,20 @@ fn the_version_names_this_build() {
         ran.out(),
         format!("nestwatch {}\n", env!("CARGO_PKG_VERSION"))
     );
+}
+
+/// `--help` prints the commands, and so does a command that does not exist, which also fails.
+///
+/// What the text says is held to the code by the guards in `src/lib.rs` and `tests/doc_claims.rs`,
+/// which read it from the source: printing none of it passed them all.
+#[test]
+fn help_and_an_unknown_command_print_the_commands() {
+    let dir = ScratchDir::new("cli-help");
+    for (args, code) in [(&["--help"], 0), (&["instal"], 2)] {
+        let ran = nestwatch(dir.path(), args);
+        assert_eq!(ran.code, Some(code), "{}", ran.stderr);
+        assert!(ran.out().contains("nestwatch install"), "{}", ran.out());
+    }
 }
 
 /// `remote-setup` prints the script for this machine's name, and `--off` the one that undoes it.
@@ -271,6 +311,17 @@ mod off_windows {
         let ran = nestwatch(dir.path(), &["helper", "--watch"]);
         assert_eq!(ran.code, Some(1), "{}", ran.out());
         assert!(ran.stderr.contains("Windows-only"), "{}", ran.stderr);
+    }
+
+    /// The corner message has no window to open off Windows. It must say so and never answer that
+    /// the message was shown: the service takes that answer as the child having seen it.
+    #[test]
+    fn the_corner_message_refuses_to_run_off_windows() {
+        let dir = ScratchDir::new("cli-notice");
+        let ran = nestwatch(dir.path(), &["helper", "--notice"]);
+        assert_eq!(ran.code, Some(1), "{}", ran.out());
+        assert!(ran.stderr.contains("Windows-only"), "{}", ran.stderr);
+        assert!(ran.stdout.is_empty(), "{}", ran.out());
     }
 
     /// `service-run` is the Service Control Manager's entry point and nothing else's.

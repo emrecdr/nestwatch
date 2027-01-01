@@ -24,6 +24,7 @@
 //!   token, and the shared alphabet/RNG both it and time codes draw from.
 //! - `control` / `session` / `helper` — `SystemControl`, the OS abstraction (real Windows +
 //!   fake), plus the interactive-session helper (screenshot / lock).
+//! - `notice` — the message window that helper opens in the corner of the child's screen.
 //! - `config` / `cert` — persisted configuration and the self-signed TLS cert.
 //! - `install` / `doctor` — one-time setup (password, cert, service, ACLs, firewall) and the
 //!   read-only self-check that reports whether all of it is actually working.
@@ -50,6 +51,9 @@ pub mod helper;
 pub mod idempotency;
 pub mod install;
 pub mod jsonl;
+// Used by the service and by the helper it starts, both only on Windows; tested everywhere.
+#[cfg_attr(not(windows), allow(dead_code))]
+mod notice;
 pub mod pairing;
 pub mod preflight;
 pub mod probe;
@@ -262,10 +266,11 @@ fn run_helper(args: &[String]) -> Result<()> {
         },
         Some("--lock") => helper::lock(),
         Some("--watch") => helper::watch(),
+        Some("--notice") => notice::run(),
         _ => {
             eprintln!(
                 "usage: nestwatch helper --capture-stdout [--tier preview|full] | \
-                 --capture <path> [--tier preview|full] | --lock | --watch"
+                 --capture <path> [--tier preview|full] | --lock | --watch | --notice"
             );
             std::process::exit(2);
         }
@@ -491,6 +496,7 @@ Internal (invoked automatically):
   nestwatch helper --capture PATH  capture a screenshot in the user session
                                    (add --tier preview for the small live-view size)
   nestwatch helper --watch         measure which app has focus (runs while signed in)
+  nestwatch helper --notice        show the message on stdin in the corner of the screen
 "#
     );
 }

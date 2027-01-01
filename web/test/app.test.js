@@ -216,7 +216,7 @@ test("a request that is no longer waiting is said to be gone, and the list is re
 
 test("an answer is sent, said, and read back, with today's minutes after an approval", async () => {
   for (const [decision, reloaded] of [
-    ["approve", ["POST /api/time-requests/req-1/approve", "Granted 7 min (success)", "noted 7", "requests", "usage"]],
+    ["approve", ["POST /api/time-requests/req-1/approve", "Granted 7 min (success)", "noted 7", "requests", "usage", "checked 7"]],
     ["deny", ["POST /api/time-requests/req-1/deny", "Denied (success)", "requests"]],
   ]) {
     const did = [];
@@ -230,6 +230,7 @@ test("an answer is sent, said, and read back, with today's minutes after an appr
     app.noteOtherLimit = (j) => did.push(`noted ${j.minutes}`);
     app.loadTimeRequests = () => did.push("requests");
     app.loadUsage = () => did.push("usage");
+    app.checkStillCloses = (mins) => did.push(`checked ${mins}`);
     await app.resolveTimeRequest("req-1", decision);
     assert.deepEqual(did, reloaded, decision);
   }
@@ -2869,6 +2870,8 @@ function appReturning(body) {
     fetch: async () => ({ ok: true, status: 200, json: async () => body }),
   });
   app.toast = (msg, kind) => toasts.push([msg, kind]);
+  // What still closes afterwards is asked in its own tests, near the end of this file.
+  app.checkStillCloses = () => {};
   return { app, toasts };
 }
 
@@ -4158,6 +4161,7 @@ function appAnswering(response, confirmAnswer = true) {
   const reloaded = [];
   app.loadToday = () => reloaded.push("today");
   app.loadUsage = () => reloaded.push("usage");
+  app.checkStillCloses = () => {}; // asked in its own tests, near the end of this file
   return { app, calls, toasts, asked, reloaded };
 }
 
@@ -4381,6 +4385,7 @@ test("the raise buttons start enabled, and are held while a raise is on its way"
   app.toast = () => {};
   app.loadToday = () => {};
   app.loadUsage = () => {};
+  app.checkStillCloses = () => {};
   await app.grantAppExtra("app", "*roblox*", 15);
   assert.equal(during, true, "a second press cannot land while the first is in flight");
   assert.equal(app.grantingAppExtra, false);
@@ -4439,4 +4444,235 @@ test("the PC's own events are named in the dashboard's language", () => {
     assert.notEqual(app.auditSource({ event: "lock_restored" }), "This PC", lang);
     assert.notEqual(app.auditLabel({ event: "protection_unlocked" }), "Service unlocked at the PC", lang);
   }
+});
+
+// ---------------------------------------------------------------------------
+// What still closes after more time was given
+// ---------------------------------------------------------------------------
+//
+// Reported by the owner: they gave more time, saw it saved, and the game closed seconds later. The
+// time had arrived; a different limit, one they had not touched, closed the game, and the dashboard
+// had said only "Granted". These pin which limits are named, when, and that every way of giving
+// time asks.
+
+/**
+ * A signed-in app whose Today card holds these rows, with every reload answering `later` if given.
+ * The wait before the check is skipped.
+ */
+function appWithLimits(per_app, groups = [], later = undefined) {
+  const card = { enabled: true, per_app, groups };
+  const app = loadApp({
+    fetch: async (url) => {
+      assert.equal(url, "/api/usage/today");
+      if (later instanceof Error) throw later;
+      return { ok: true, status: 200, json: async () => later ?? card };
+    },
+  });
+  app.pause = async () => {};
+  app.toast = () => {};
+  app.authed = true;
+  app.today = card;
+  return app;
+}
+const limitRow = (name, used_mins, limit_mins, open) => ({ name, used_mins, limit_mins, ...(open && { open }) });
+const named = (app) => app.stillCloses().map((c) => c.name).join(",");
+
+test("a limit is named when it closes an open app before the given minutes are used", async () => {
+  const app = appWithLimits(
+    [
+      limitRow("ends.exe", 40, 45, ["ends.exe"]), // 5 min left
+      limitRow("almost.exe", 31, 45, ["almost.exe"]), // 14 left
+      limitRow("lasts.exe", 30, 45, ["lasts.exe"]), // exactly the 15 given
+      limitRow("notopen.exe", 40, 45), // 5 left, but nothing to close
+      limitRow("spent.exe", 45, 45), // already closed, and stays so
+      limitRow("over.exe", 50, 45),
+    ],
+    [limitRow("Games", 89, 90, ["ends.exe"]), limitRow("School", 10, 90, ["word.exe"])],
+  );
+
+  await app.checkStillCloses(15);
+
+  assert.equal(named(app), "ends.exe,almost.exe,spent.exe,over.exe,Games");
+});
+
+test("nothing is named until more time is given", () => {
+  assert.equal(appWithLimits([limitRow("a.exe", 45, 45)]).stillCloses().length, 0);
+  assert.equal(loadApp().stillCloses().length, 0, "nor before the first figures arrive");
+});
+
+test("each limit is named in words, with the button that raises it by the same minutes", async () => {
+  const app = appWithLimits(
+    [
+      limitRow("RobloxPlayerBeta.exe", 44, 45, ["RobloxPlayerBeta.exe"]),
+      limitRow("*craft*", 40, 45, ["Minecraft.exe", "javaw.exe"]),
+      limitRow("notepad.exe", 45, 45),
+    ],
+    [limitRow("Games", 85, 90, ["RobloxPlayerBeta.exe"]), limitRow("Video", 60, 60)],
+  );
+
+  await app.checkStillCloses(30);
+
+  const said = app.stillCloses().map((c) => [c.kind, c.name, c.mins, c.text].join("|"));
+  assert.equal(
+    said.join("\n"),
+    [
+      "app|RobloxPlayerBeta.exe|30|Roblox still closes within 1 min. It has its own limit.",
+      "app|*craft*|30|*craft* (Minecraft, Minecraft (Java)) still closes within 5 min. It has its own limit.",
+      "app|notepad.exe|30|Notepad stays closed today. Its own limit is used up.",
+      "group|Games|30|Games (Roblox) still closes within 5 min. It has its own limit.",
+      "group|Video|30|Video stays closed today. Its own limit is used up.",
+    ].join("\n"),
+  );
+});
+
+test("the figures are read again before anything is named, after the PC has had time to look", async () => {
+  // The row on screen is from before the raise. Judged by it, the app just given 15 more minutes
+  // would be named as still closing.
+  const before = [limitRow("game.exe", 44, 45, ["game.exe"])];
+  const after = { enabled: true, per_app: [limitRow("game.exe", 44, 60, ["game.exe"])], groups: [] };
+  const app = appWithLimits(before, [], after);
+  const order = [];
+  app.pause = async (ms) => order.push(ms);
+  const load = app.loadToday.bind(app);
+  app.loadToday = () => (order.push("read"), load());
+
+  await app.checkStillCloses(15);
+
+  assert.equal(order.join(","), "500,read");
+  assert.equal(named(app), "");
+});
+
+test("the Today card's Refresh is held while the figures are read", async () => {
+  let during;
+  const app = loadApp({
+    fetch: async () => {
+      during = app.loadingToday;
+      return okWith({ per_app: [], groups: [] });
+    },
+  });
+  assert.equal(await app.loadToday(), true, "and it says that they arrived");
+  assert.equal(during, true);
+  assert.equal(app.loadingToday, false);
+});
+
+test("figures that could not be read again name nothing", async () => {
+  const app = appWithLimits([limitRow("game.exe", 44, 45, ["game.exe"])], [], new TypeError("offline"));
+  await app.checkStillCloses(15);
+  assert.equal(named(app), "");
+});
+
+test("a named limit goes when it is raised, and one that qualifies later is not added", async () => {
+  const app = appWithLimits([
+    limitRow("game.exe", 44, 45, ["game.exe"]),
+    limitRow("later.exe", 10, 20),
+  ]);
+  await app.checkStillCloses(15);
+  assert.equal(named(app), "game.exe");
+
+  // Raised, and an hour on another limited app is opened. Nobody has just given it time, so it is
+  // not this message's to announce.
+  app.today = {
+    enabled: true,
+    per_app: [limitRow("game.exe", 44, 60, ["game.exe"]), limitRow("later.exe", 10, 20, ["later.exe"])],
+    groups: [],
+  };
+  assert.equal(named(app), "");
+});
+
+test("nothing is named while enforcing is paused, or once signed out", async () => {
+  const app = appWithLimits([limitRow("game.exe", 44, 45, ["game.exe"])]);
+  await app.checkStillCloses(15);
+  assert.equal(named(app), "game.exe");
+  app.authed = false;
+  assert.equal(named(app), "", "a sign-in page must not say what the child has open");
+  app.authed = true;
+  app.today.enabled = false;
+  assert.equal(named(app), "", "nothing closes while paused");
+  app.today.enabled = true;
+  app.resetSessionData();
+  assert.equal(app.closing, null, "and the next session does not inherit the question");
+});
+
+test("every way of giving more time asks what still closes, for the minutes given", async () => {
+  const each = [
+    ["grantExtra", [30], {}, 30],
+    ["extendCurfew", [60], {}, 60],
+    ["grantAppExtra", ["app", "game.exe", 15], {}, 15],
+    ["resolveTimeRequest", ["r1", "approve", 20], { minutes: 20 }, 20],
+    ["saveRules", [], { gained_mins: 25 }, 25],
+    // Sixty at most for a save: a limit switched off gains the whole day, and neither "closes
+    // within 1440 min" nor a button for a day more is any use.
+    ["saveRules", [], { gained_mins: 1440 }, 60],
+  ];
+  for (const [name, args, reply, mins] of each) {
+    const asked = [];
+    const { app } = appReturning(reply);
+    app.checkStillCloses = (m) => asked.push(m);
+    app.rulesSaveConfirmed = async () => true;
+    await app[name](...args);
+    assert.deepEqual(asked, [mins], name);
+  }
+});
+
+test("nothing is asked when no time was given", async () => {
+  const each = [
+    ["resolveTimeRequest", ["r1", "deny"], { ok: true }, true],
+    ["undoAppExtra", ["app", { name: "a.exe", used_mins: 1, limit_mins: 60, extra_mins: 15 }], { ok: true }, true],
+    ["saveRules", [], { gained_mins: 0 }, true],
+    ["saveRules", [], {}, true],
+    ["grantExtra", [30], { error: "no" }, false],
+    ["extendCurfew", [30], { error: "no" }, false],
+    ["grantAppExtra", ["app", "a.exe", 30], { error: "no" }, false],
+    ["resolveTimeRequest", ["r1", "approve", 30], { error: "no" }, false],
+    ["saveRules", [], { error: "no" }, false],
+  ];
+  for (const [name, args, body, ok] of each) {
+    const asked = [];
+    const app = loadApp({
+      fetch: async () => ({ ok, status: ok ? 200 : 400, json: async () => body }),
+      confirm: () => true,
+    });
+    app.toast = () => {};
+    app.checkStillCloses = (m) => asked.push(m);
+    app.rulesSaveConfirmed = async () => true;
+    await app[name](...args);
+    assert.deepEqual(asked, [], `${name} ${JSON.stringify(body)}`);
+  }
+});
+
+test("a save while a routine is running says the limits wait for it to end", async () => {
+  // The routine's limits apply, so these are not in force yet and there is nothing to check.
+  const { app, toasts } = appReturning({ ok: true, routine: "Homework", gained_mins: 30 });
+  const asked = [];
+  app.checkStillCloses = (m) => asked.push(m);
+  app.rulesSaveConfirmed = async () => true;
+
+  await app.saveRules();
+
+  assert.deepEqual(toasts, [
+    ["Rules saved", "success"],
+    [
+      "The routine “Homework” is running now, so these limits start when it ends. To give more time now, use “Add bonus time today”.",
+      "warning",
+    ],
+  ]);
+  assert.deepEqual(asked, []);
+});
+
+test("a save whose answer does not parse still reads as saved", async () => {
+  const toasts = [];
+  const app = loadApp({
+    fetch: async () => ({ ok: true, status: 200, json: async () => { throw new SyntaxError("x"); } }),
+  });
+  app.toast = (msg, kind) => toasts.push([msg, kind]);
+  app.rulesSaveConfirmed = async () => true;
+  await app.saveRules();
+  assert.deepEqual(toasts, [["Rules saved", "success"]]);
+});
+
+test("pause waits the time it is given", async () => {
+  const waits = [];
+  const app = loadApp({ setTimeout: (done, ms) => { waits.push(ms); done(); } });
+  await app.pause(500);
+  assert.deepEqual(waits, [500]);
 });

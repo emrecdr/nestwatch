@@ -231,6 +231,34 @@ impl Rules {
         }
     }
 
+    /// The most minutes any one limit gains today when these rules replace `before`: the daily
+    /// limit, an app's own limit, or a group's. `0` when none gains.
+    ///
+    /// A limit that is switched off or removed gains the whole day. One that was off to begin with
+    /// gains nothing, whatever it becomes. Limits are paired by the name the parent gave them, so
+    /// a renamed one reads as removed, which errs towards saying what still closes.
+    pub fn minutes_gained(&self, before: &Rules, weekday: Weekday) -> u32 {
+        const WHOLE_DAY: u32 = 24 * 60;
+        let gain = |was: u32, now: u32| match (was, now) {
+            (0, _) => 0,
+            (_, 0) => WHOLE_DAY,
+            _ => now.saturating_sub(was),
+        };
+        let daily = gain(
+            before.base_budget_for(weekday),
+            self.base_budget_for(weekday),
+        );
+        let apps = before
+            .app_limits
+            .iter()
+            .map(|(name, &was)| gain(was, self.app_limits.get(name).copied().unwrap_or(0)));
+        let groups = before.app_groups.iter().map(|g| {
+            let now = self.app_groups.iter().find(|n| n.name == g.name);
+            gain(g.limit_mins, now.map_or(0, |n| n.limit_mins))
+        });
+        apps.chain(groups).fold(daily, u32::max)
+    }
+
     /// Whether any day has a budget at all (used to decide if the enforcer has work to do).
     fn has_any_budget(&self) -> bool {
         match &self.budget_by_weekday {
@@ -456,6 +484,20 @@ pub struct Usage {
     /// so the map is bounded by [`MAX_RULE_ENTRIES`].
     #[serde(default)]
     pub per_group_web_secs: BTreeMap<String, u64>,
+    /// The open apps each per-app limit will close, as the last check found them, keyed as
+    /// `per_app_secs` is; a limit with none open has no entry.
+    ///
+    /// For the dashboard alone, which reads the enforcer's view from this tally: after a parent
+    /// gives more time, it says which program another limit still closes. Only the enforcer can
+    /// tell which those are, from the owner snapshot and the pages it was just handed.
+    ///
+    /// At most [`OPEN_NAMES`] names for one limit. Left out of the file when empty, so a tally
+    /// with nothing open reads as it did before this existed.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub per_app_open: BTreeMap<String, Vec<String>>,
+    /// The same for app groups, keyed as `per_group_secs` is.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub per_group_open: BTreeMap<String, Vec<String>>,
     /// Per-app seconds **with focus** today, for every app seen — not just limited ones.
     ///
     /// Report-only, and deliberately so: it is fed by a watcher running as the child, which makes
@@ -872,6 +914,22 @@ impl Usage {
         }
     }
 
+    /// Keep which open apps each limit will close, in place of what the last check found.
+    fn keep_open(&mut self, readings: &[LimitReading]) {
+        self.per_app_open.clear();
+        self.per_group_open.clear();
+        for r in readings {
+            let Some(warned) = &r.warned else { continue };
+            let (map, key) = match &r.key {
+                LimitKey::App(key) | LimitKey::Pattern(key) => (&mut self.per_app_open, key),
+                LimitKey::Group(name, _) => (&mut self.per_group_open, name),
+            };
+            let names = map.entry(key.clone()).or_default();
+            names.extend(warned.closes());
+            names.truncate(OPEN_NAMES);
+        }
+    }
+
     /// This tally as it reads on `today`: itself when it is today's, otherwise an empty day
     /// stamped `today`. The one rule for a new day, used both when the tally is loaded
     /// ([`Usage::load_for_today`]) and when it accrues across midnight (`accrue`), and testable
@@ -985,7 +1043,8 @@ pub fn today_summary(
                 _ => return None,
             };
             let used = usage.per_app_secs.get(&key).copied().unwrap_or(0) / 60;
-            Some(serde_json::json!({ "name": name, "used_mins": used, "limit_mins": lim }))
+            let row = serde_json::json!({ "name": name, "used_mins": used, "limit_mins": lim });
+            Some(with_open(row, usage.per_app_open.get(&key)))
         })
         .collect();
     let groups: Vec<serde_json::Value> = rules
@@ -995,12 +1054,13 @@ pub fn today_summary(
         .map(|g| {
             let used = usage.per_group_secs.get(&g.name).copied().unwrap_or(0) / 60;
             let web = usage.per_group_web_secs.get(&g.name).copied().unwrap_or(0) / 60;
-            serde_json::json!({
+            let row = serde_json::json!({
                 "name": g.name,
                 "used_mins": used,
                 "web_mins": web,
                 "limit_mins": g.limit_mins,
-            })
+            });
+            with_open(row, usage.per_group_open.get(&g.name))
         })
         .collect();
     serde_json::json!({
@@ -1073,6 +1133,16 @@ pub fn today_summary(
         "refused": usage.refused,
         "refused_total": usage.refused.total(),
     })
+}
+
+/// A limit's row on the Today card with the open apps it will close, as `open`. Only where there
+/// are some, as [`crate::api`] does with today's raises: a row with none reads as it always did,
+/// and the phone app's golden files do not move.
+fn with_open(mut row: Value, open: Option<&Vec<String>>) -> Value {
+    if let Some(apps) = open {
+        row["open"] = serde_json::json!(apps);
+    }
+    row
 }
 
 /// The two numbers, computed outside this module, that modify today's budget.
@@ -1422,6 +1492,10 @@ enum LimitKey {
     /// share a name, and each counts down against its own limit.
     Group(String, usize),
 }
+
+/// How many open apps the tally names for one limit. Enough to tell a parent which programs are
+/// meant, and a bound on a list the child can lengthen by starting programs.
+const OPEN_NAMES: usize = 3;
 
 /// Minimum monotonic time between two honoured day rollovers. A real day is 24h; 12h leaves room
 /// for DST and a mid-day restart while still making a reset loop useless.
@@ -1856,6 +1930,7 @@ impl RulesEnforcer {
             });
             *nth += 1;
         }
+        self.usage.keep_open(&readings);
         let pc_ends_in = self.pc_ends_in(rules, budget_mins, &t);
         actions.extend(self.count_down_limits(readings, pc_ends_in, t.active));
 
@@ -5761,6 +5836,218 @@ mod tests {
         assert_eq!(s["groups"][0]["web_mins"], 20);
     }
 
+    /// The Today card's rows for `usage`, as the dashboard reads them.
+    fn card(rules: &Rules, usage: &Usage) -> Value {
+        today_summary(
+            rules,
+            day(),
+            Adjustments::new(0, None),
+            usage,
+            None,
+            None,
+            None,
+        )
+    }
+
+    /// The open apps the Today card gives for one limit, `Null` when it gives none.
+    fn open_on_card(card: &Value, rows: &str, name: &str) -> Value {
+        card[rows]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == name)
+            .unwrap_or_else(|| panic!("no {rows} row named {name}"))["open"]
+            .clone()
+    }
+
+    /// Time given to the PC does nothing for a game whose own limit is about to close it, and the
+    /// dashboard can only say so if it knows which limits have an app open. Read from the
+    /// enforcer's own matching, so it names what will really close.
+    #[test]
+    fn the_today_card_names_the_open_apps_each_limit_will_close() {
+        let rules = Rules {
+            app_limits: [
+                ("Minecraft".to_string(), 45),
+                ("*tetris*".to_string(), 30),
+                ("roblox".to_string(), 60),
+            ]
+            .into(),
+            app_groups: vec![AppGroup {
+                name: "Games".into(),
+                apps: vec!["minecraft.exe".into(), "roblox.exe".into()],
+                words: vec![],
+                limit_mins: 90,
+            }],
+            ..Default::default()
+        };
+        let procs = [proc(1, "Minecraft.exe"), proc(2, "Tetris2.exe")];
+        let mut e = RulesEnforcer::new(Usage::default());
+        let now = Instant::now();
+
+        e.decide(
+            &rules,
+            &procs,
+            tk_web(now, &[], owned(&procs, &[1, 2]), true),
+        );
+        let open = card(&rules, &e.usage);
+        let apps = |name| open_on_card(&open, "per_app", name);
+        assert_eq!(apps("Minecraft"), serde_json::json!(["Minecraft.exe"]));
+        assert_eq!(apps("*tetris*"), serde_json::json!(["Tetris2.exe"]));
+        assert_eq!(apps("roblox"), Value::Null, "Roblox is not open");
+        assert_eq!(
+            open_on_card(&open, "groups", "Games"),
+            serde_json::json!(["Minecraft.exe"])
+        );
+
+        // Somebody who steps away leaves the game open, so it is still named.
+        e.decide(
+            &rules,
+            &procs,
+            tk_web(now, &[], owned(&procs, &[1, 2]), false),
+        );
+        assert_eq!(
+            open_on_card(&card(&rules, &e.usage), "per_app", "Minecraft"),
+            serde_json::json!(["Minecraft.exe"])
+        );
+
+        e.decide(&rules, &[], tk_web(now, &[], owned(&[], &[]), true));
+        let closed = card(&rules, &e.usage);
+        assert_eq!(open_on_card(&closed, "per_app", "Minecraft"), Value::Null);
+        assert_eq!(open_on_card(&closed, "groups", "Games"), Value::Null);
+    }
+
+    /// A group reached by a page in the browser: the browser is what closes, so it is what is
+    /// named. Two groups may share a name and then share a row's figures, so they share this too.
+    #[test]
+    fn the_today_card_names_the_browser_a_page_will_close() {
+        let mut rules = with_group(worded(&[], &["roblox"], 60));
+        rules.app_groups.push(AppGroup {
+            name: "Roblox".into(),
+            apps: vec!["Launcher.exe".into()],
+            words: vec![],
+            limit_mins: 60,
+        });
+        let procs = [proc(1, "msedge.exe"), proc(2, "Launcher.exe")];
+        let mut e = RulesEnforcer::new(Usage::default());
+        e.decide(
+            &rules,
+            &procs,
+            tk_web(
+                Instant::now(),
+                &[(EDGE_ROBLOX, 30)],
+                owned(&procs, &[1, 2]),
+                true,
+            ),
+        );
+        assert_eq!(
+            open_on_card(&card(&rules, &e.usage), "groups", "Roblox"),
+            serde_json::json!(["msedge.exe", "Launcher.exe"])
+        );
+    }
+
+    /// The child chooses what programs are called and how many run, and this is written to disk
+    /// every tick, so one limit keeps a few names and no more.
+    #[test]
+    fn a_limit_keeps_only_a_few_open_names() {
+        let rules = Rules {
+            app_limits: [("*game*".to_string(), 45)].into(),
+            ..Default::default()
+        };
+        let procs: Vec<_> = (0..40)
+            .map(|n| proc(n, &format!("game{n:02}.exe")))
+            .collect();
+        let pids: Vec<u32> = (0..40).collect();
+        let mut e = RulesEnforcer::new(Usage::default());
+        e.decide(
+            &rules,
+            &procs,
+            tk_web(Instant::now(), &[], owned(&procs, &pids), true),
+        );
+        assert_eq!(
+            open_on_card(&card(&rules, &e.usage), "per_app", "*game*"),
+            serde_json::json!(["game00.exe", "game01.exe", "game02.exe"])
+        );
+    }
+
+    /// With nothing open the tally reads as it did before open apps were kept.
+    #[test]
+    fn a_tally_with_nothing_open_does_not_mention_it() {
+        let json = Usage::default().to_json().unwrap();
+        assert!(!json.contains("open"), "{json}");
+    }
+
+    /// How much more time a save gives, which decides whether the dashboard goes on to say what
+    /// still closes: a save that gives nothing has nothing to explain.
+    #[test]
+    fn a_save_reports_the_most_any_limit_gained() {
+        let base = Rules {
+            daily_budget_mins: 60,
+            app_limits: [
+                ("minecraft.exe".to_string(), 45),
+                ("off.exe".to_string(), 0),
+            ]
+            .into(),
+            app_groups: vec![AppGroup {
+                name: "Games".into(),
+                apps: vec!["minecraft.exe".into()],
+                words: vec![],
+                limit_mins: 90,
+            }],
+            ..Default::default()
+        };
+        let gained = |change: &dyn Fn(&mut Rules)| {
+            let mut after = base.clone();
+            change(&mut after);
+            after.minutes_gained(&base, Weekday::Mon)
+        };
+        assert_eq!(gained(&|_| ()), 0, "saved unchanged");
+        assert_eq!(gained(&|r| r.blocklist.push("a.exe".into())), 0);
+        assert_eq!(gained(&|r| r.daily_budget_mins = 75), 15);
+        assert_eq!(gained(&|r| r.daily_budget_mins = 30), 0, "less is no gain");
+        let app = |r: &mut Rules, m| r.app_limits.insert("minecraft.exe".into(), m);
+        assert_eq!(
+            gained(&|r| {
+                app(r, 65);
+            }),
+            20
+        );
+        assert_eq!(gained(&|r| r.app_groups[0].limit_mins = 120), 30);
+        assert_eq!(
+            gained(&|r| {
+                app(r, 65);
+                r.app_groups[0].limit_mins = 120;
+            }),
+            30,
+            "the largest, not the sum"
+        );
+        // Off, by a zero or by removal, is the whole day; a limit that was already off gains
+        // nothing by being set or by staying off.
+        assert_eq!(gained(&|r| r.daily_budget_mins = 0), 24 * 60);
+        assert_eq!(
+            gained(&|r| {
+                r.app_limits.remove("minecraft.exe");
+            }),
+            24 * 60
+        );
+        assert_eq!(gained(&|r| r.app_groups.clear()), 24 * 60);
+        assert_eq!(
+            gained(&|r| {
+                r.app_limits.insert("off.exe".into(), 30);
+            }),
+            0
+        );
+        // Today's own daily limit is the one compared.
+        assert_eq!(
+            gained(&|r| r.budget_by_weekday = Some(vec![90, 60, 60, 60, 60, 60, 60])),
+            30
+        );
+        assert_eq!(
+            gained(&|r| r.budget_by_weekday = Some(vec![60, 90, 60, 60, 60, 60, 60])),
+            0,
+            "more on Tuesday is not more today"
+        );
+    }
+
     /// The address in a visit is matched and dropped: it reaches neither the stored day, nor the
     /// Today card, nor the history row written at rollover. `record_foreground` is the one place
     /// helper data is folded into the day, so a change that folded `web` in would fail here.
@@ -7504,6 +7791,8 @@ mod tests {
             unmeasured: false,
             running_secs: Default::default(),
             hour_secs: Default::default(),
+            per_app_open: Default::default(),
+            per_group_open: Default::default(),
         };
         usage.per_app_secs.insert("game.exe".into(), 20 * 60); // normalized key
         // +30 granted → effective budget 150, used 47 → remaining 103.
@@ -7544,6 +7833,8 @@ mod tests {
             unmeasured: false,
             running_secs: Default::default(),
             hour_secs: Default::default(),
+            per_app_open: Default::default(),
+            per_group_open: Default::default(),
         };
         let s = today_summary(
             &rules,
@@ -7576,6 +7867,8 @@ mod tests {
             unmeasured: false,
             running_secs: Default::default(),
             hour_secs: Default::default(),
+            per_app_open: Default::default(),
+            per_group_open: Default::default(),
         };
         let s = today_summary(
             &rules,
@@ -7609,6 +7902,8 @@ mod tests {
             unmeasured: false,
             running_secs: Default::default(),
             hour_secs: Default::default(),
+            per_app_open: Default::default(),
+            per_group_open: Default::default(),
         };
         let s = today_summary(
             &rules,
@@ -7645,6 +7940,8 @@ mod tests {
             unmeasured: false,
             running_secs: Default::default(),
             hour_secs: Default::default(),
+            per_app_open: Default::default(),
+            per_group_open: Default::default(),
         };
 
         let fresh = today_summary(

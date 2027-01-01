@@ -12,7 +12,7 @@ Run through it once on his PC after installing.
 
 ## Short on time? Do these nine first
 
-The full list is 281 items, which is why it keeps not happening. These nine are the ones whose
+The full list is 285 items, which is why it keeps not happening. These nine are the ones whose
 answers change what you'd do next — about fifteen minutes, and worth more than the rest combined.
 Each links to its full entry below.
 
@@ -432,7 +432,7 @@ this PC**, which is the half that matters and the half only you can do.
       **Save your work before this one.**
 - [ ] **Bedtime warnings arrive early.** Set a window starting **7 minutes from now** and leave it
       alone. Within ~30s of the 5-minute mark a **"Bedtime in 5 minutes — good time to save."**
-      message box appears on his desktop, and another at **1 minute**. (For the 15-minute one, set
+      message appears on his desktop, and another at **1 minute**. (For the 15-minute one, set
       the start 17 minutes out instead and wait.) Each fires **once** — not every 30s. Then disable
       curfew before it actually shuts him down.
 - [ ] Set a normal bedtime window (e.g. 22:00→07:00) and leave it for real use.
@@ -441,12 +441,12 @@ this PC**, which is the half that matters and the half only you can do.
 
 - [ ] In **Screen-time & app limits**, set a tiny **Daily limit** (e.g. 1 min), action **Lock
       screen**, warn 30s, Save. About 30s before the limit, a **"Screen time is up. This PC will
-      lock in 30 seconds."** message box appears on his desktop (proves `WTSSendMessageW` from the
-      service). After ~1–2 min of use the screen **locks**. Set it back to 0 (off) afterwards.
+      lock in 30 seconds."** message appears on his desktop (proves the service can put
+      one there). After ~1–2 min of use the screen **locks**. Set it back to 0 (off) afterwards.
 - [ ] **Screen-time warnings arrive early.** You don't have to burn a whole budget to test this —
       aim the limit just above where he already is. Check today's **used minutes** on the
       dashboard, then set the **Daily limit** to `used + 16`. A **"15 minutes of screen
-      time left today."** message box appears within a second or two of Save — the save wakes the
+      time left today."** message appears within a second or two of Save — the save wakes the
       enforcer rather than waiting up to 30s for its next tick. Set it to `used + 6` for the 5-minute one, and
       `used + 2` for **"1 minute of screen time left!"**. Each fires **once**, not every 30s.
 - [ ] **A warning that didn't reach him isn't recorded as if it did.** After the above, check
@@ -820,7 +820,7 @@ platform it was written for.
 **The heading spans a range because nothing has left this section.** The rule below says to move
 verified items out at each release, and no item has been verified one by one — §H16 was reported
 working as a whole — so no commit in this repository's history has ever recorded a ticked box in
-this file, in any section. So H has accumulated rather than turned over: 103 items across §H1–§H19,
+this file, in any section. So H has accumulated rather than turned over: 107 items across §H1–§H20,
 where it held 101 at `v0.14.2`, 100 at `v0.14.1`, 98 at §H16's writing, 88 at §H15's, 83 at §H14's,
 76 at §H13's, 66 at `v0.12.1`, 61 at `v0.11.0`, 59 at `v0.10.0`, 53 before that release's work
 began, 45 at `v0.9.0`, 38 at `v0.8.0` and 32 at `v0.7.0`. The one thing that improved at `v0.8.0` is
@@ -924,8 +924,8 @@ item, and is left as written; H is the only section whose whole meaning is *not 
       checked in a browser. Set a tiny daily budget so a countdown fires while HIM is signed in: the
       pop-up must be Dutch (`Nog 5 minuten schermtijd — sla je werk even op.`). Check the **em dash
       and the accented characters render** rather than appearing as boxes or `?` — the message goes
-      through `WTSSendMessageW` as UTF-16 with a byte length computed from the buffer, and nothing
-      about that path has ever run.
+      to a helper on his desktop, which draws it, and only a real screen shows whether the font has
+      every letter.
 - [ ] **Switching back to English works.** Same two surfaces. A one-way setting would look correct
       in every test above.
 
@@ -1069,8 +1069,8 @@ is launched directly, not through `cmd.exe`.
 - [ ] **A notice the OS refused is not counted as said.** Sign him out, let a check refuse while
       the console is empty, then sign him back in. The reminder must still arrive at the next
       check. This is the assertion that cannot be tested off Windows: only the real
-      `WTSSendMessageW` decides what a signed-out console returns, and `notify_child` records the
-      day only when it was taken.
+      PC decides what a signed-out console returns, and `notify_child` records the day only when the
+      message was taken.
 - [ ] **The settling period is measured in screen time, not in the clock.** Set *first check
       after* to `3`, restart the service, and sign him in. Nothing must be asked for the first
       three minutes he is actually at the machine. Then the part that only Windows can answer:
@@ -1122,7 +1122,7 @@ is launched directly, not through `cmd.exe`.
 
 ### H9. A message you typed (never run on Windows)
 
-The same `WTSSendMessageW` path the countdown warnings use, so the mechanism is not new — what is
+The same path the countdown warnings use, so the mechanism is not new — what is
 new is that the text comes from a box on your dashboard, and that the answer claims to know whether
 it was shown.
 
@@ -1133,10 +1133,10 @@ it was shown.
 - [ ] **The delivered flag is honest.** Sign him out, leaving the machine at the sign-in screen, and
       send another. The dashboard must say **nobody is signed in at that PC right now**, and the
       text must stay in the box so it can be sent again. This is the assertion that cannot be tested
-      off Windows: `FakeControl` is scripted to fail, but only the real `WTSSendMessageW` decides
-      what a signed-out console actually returns.
+      off Windows: `FakeControl` is scripted to fail, but only the real PC decides what a
+      signed-out console actually returns.
 - [ ] **It clears itself.** Send one and leave it. It must disappear after about thirty seconds
-      without anyone clicking, which is `NOTIFY_TIMEOUT_SECS` — and is the reason the dashboard
+      without anyone clicking, which is `notice::LIFETIME` — and is the reason the dashboard
       calls this a nudge rather than a note.
 - [ ] **A long message does not become a wall.** Send 500 characters. It must display without
       pushing the buttons off screen, and 501 must be refused by the dashboard before it is sent.
@@ -1443,6 +1443,29 @@ phone showing the buttons.
       open the dashboard on your phone. **Expect** the whole reason, and both buttons under it, without
       swiping sideways. From 0.15.0 there is a list of amounts above them, set to what he asked for:
       pick another and approve. **Expect** *Granted* with that amount, and the same amount on his page.
+
+### H20. Messages in the corner, and what still closes (new in 0.16.0)
+
+Every message on his screen now opens in the bottom right corner instead of the middle. The window was
+run and photographed under Wine on a Mac, and the Windows runner opens two and closes them; neither is
+his PC, his games or his screen. The notice on your dashboard is tested on every platform.
+
+- [ ] **A message does not interrupt a game.** While he plays in a window or in borderless full
+      screen, send *"Dinner in ten minutes."* from your dashboard. **Expect** a dark card in the
+      bottom right corner, above the taskbar, with a sound; his keys keep working in the game; a click
+      on the card closes it, and without a click it leaves after about thirty seconds. That proves the
+      helper opens on his desktop without taking the keyboard.
+- [ ] **Two messages stack.** Send two within a few seconds. **Expect** the second above the first,
+      both readable.
+- [ ] **In exclusive full screen the message is still seen.** In a game set to *Fullscreen*, not
+      *Borderless*, send one more. **Expect** it in the corner or as the old box in the middle, and
+      never nothing while the dashboard says **shown on his screen**. That is the one case the corner
+      gives up on by itself. If nothing appears, note the game: Windows did not report it as full
+      screen.
+- [ ] **Your dashboard says what still closes.** With a daily limit set, give Notepad a limit two
+      minutes above what it has used today and keep it open. Press **+15** beside *Add bonus time today*. **Expect** a yellow
+      notice naming Notepad with a button; press the button, and the notice goes and Notepad stays
+      open past the old limit. That proves the notice reads what is open on the PC.
 
 ## Troubleshooting
 

@@ -66,8 +66,7 @@ impl SystemControl for ServiceControl {
     }
 
     fn notify_user(&self, title: String, body: String) -> Result<(), ControlError> {
-        // WTSSendMessageW targets the child's console session by id, so it displays on their
-        // desktop even though we're in Session 0 — no helper needed.
+        // Shown by a helper in the child's session, or by a message box Windows opens there.
         self.inner.notify_user(title, body)
     }
 

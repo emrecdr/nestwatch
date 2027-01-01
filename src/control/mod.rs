@@ -21,7 +21,7 @@ mod fake;
 #[cfg(windows)]
 mod service_control;
 #[cfg(windows)]
-mod windows;
+pub(crate) mod windows;
 
 pub use fake::FakeControl;
 

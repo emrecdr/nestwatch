@@ -1,5 +1,5 @@
 //! Windows-only: launch a short-lived helper process **in the interactive user session**
-//! from the SYSTEM service, so it can capture the screen (which Session 0 cannot).
+//! from the SYSTEM service, so it can capture the screen or open a window (which Session 0 cannot).
 //!
 //! The helper's JPEG is streamed back over an **inherited stdout pipe** — no temp file — so
 //! there's nothing on disk for a standard user to read, spoof, or squat, and no torn-read
@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::os::windows::io::FromRawHandle;
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{
@@ -48,9 +49,12 @@ use crate::control::{ControlError, MAX_PROBE_OUTPUT, PROBE_TIMEOUT, SessionState
 
 const HELPER_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// How long a notification box stays before auto-dismissing (seconds). Long enough to read a
-/// "locking soon" warning, short enough not to linger.
-const NOTIFY_TIMEOUT_SECS: u32 = 30;
+/// Held while a helper is started with pipes; see [`spawn_piped_io`].
+static STARTING: Mutex<()> = Mutex::new(());
+
+/// How long the helper gets to show a message in the corner before the message box is used instead.
+/// Starting a program on a busy PC can take seconds, and the enforcer waits for this.
+const NOTICE_PATIENCE: Duration = Duration::from_secs(5);
 
 /// Capture the screen by delegating to a helper in the interactive session, reading its
 /// image output over a pipe.
@@ -255,12 +259,55 @@ pub fn active_session_state() -> Result<SessionState, ControlError> {
     }
 }
 
-/// Show a brief, non-blocking notification on the active console session's desktop via
-/// `WTSSendMessageW`. Works from the SYSTEM service (Session 0): the message is targeted at the
-/// child's session by id, so it appears on *their* desktop — no user-session helper needed.
-/// `bWait = false` returns immediately (the box auto-dismisses after [`NOTIFY_TIMEOUT_SECS`]),
-/// so the enforcer never blocks waiting for a click.
+/// Show the child a message: in the corner of the screen, or, when that cannot be done, in a
+/// message box in the middle of it. Either closes by itself, and neither waits for a click.
+///
+/// See `crate::notice` for why the corner comes first, and for when it is not possible.
 pub fn notify_active_session(title: &str, body: &str) -> Result<(), ControlError> {
+    match show_in_corner(title, body) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            tracing::debug!(error = %e, "no message in the corner — using a message box");
+            show_message_box(title, body)
+        }
+    }
+}
+
+/// Start `<exe> helper --notice` in the child's session and give it the message. `Ok` means the
+/// helper said the window is on the screen; it stays there on its own.
+fn show_in_corner(title: &str, body: &str) -> Result<(), ControlError> {
+    let exe = std::env::current_exe().map_err(|e| ControlError::Op(e.to_string()))?;
+    let (stdout, stdin, proc_info) =
+        spawn_piped_io(&exe.to_string_lossy(), "helper --notice", true)?;
+    let notice = crate::notice::Notice {
+        title: title.into(),
+        body: body.into(),
+    };
+    let shown =
+        stdin.is_some_and(|stdin| crate::notice::deliver(&notice, stdin, stdout, NOTICE_PATIENCE));
+
+    // SAFETY: both handles come from `spawn_piped_io` and are closed exactly once, here. Closing
+    // them does not end the helper. One that did not answer is ended, or its window could still
+    // open beside the message box; ending one that has already gone does nothing.
+    unsafe {
+        if !shown {
+            let _ = TerminateProcess(proc_info.hProcess, 1);
+        }
+        let _ = CloseHandle(proc_info.hProcess);
+        let _ = CloseHandle(proc_info.hThread);
+    }
+    if shown {
+        Ok(())
+    } else {
+        Err(ControlError::Op("the helper did not show it".into()))
+    }
+}
+
+/// Show a message box on the active console session's desktop via `WTSSendMessageW`. Works from the
+/// SYSTEM service (Session 0) with no helper: the message is targeted at the child's session by id.
+/// `bWait = false` returns immediately (the box auto-dismisses after `crate::notice::LIFETIME`), so
+/// the enforcer never blocks waiting for a click.
+fn show_message_box(title: &str, body: &str) -> Result<(), ControlError> {
     // SAFETY: Win32 WTS FFI. The wide buffers are borrowed for the duration of this synchronous
     // call only; no handle is retained.
     unsafe {
@@ -280,7 +327,7 @@ pub fn notify_active_session(title: &str, body: &str) -> Result<(), ControlError
             PCWSTR(body_w.as_ptr()),
             ((body_w.len() - 1) * 2) as u32,
             MB_OK | MB_ICONWARNING | MB_SYSTEMMODAL,
-            NOTIFY_TIMEOUT_SECS,
+            crate::notice::LIFETIME.as_secs() as u32,
             &mut response,
             false, // don't wait for the user to dismiss
         )
@@ -454,10 +501,15 @@ fn spawn_piped(
     Ok((stdout, proc_info))
 }
 
-/// [`spawn_piped`] with an optional **stdin** pipe as well, for the provider probe: the child
-/// inherits the read end of a second pipe and the caller gets the write end, so a secret can be
-/// handed to a process running as the child without ever touching its command line — which any
-/// process of the child's can read — or a file.
+/// [`spawn_piped`] with an optional **stdin** pipe as well, for the provider probe and for a message
+/// to the child: the child inherits the read end of a second pipe and the caller gets the write
+/// end, so a secret can be handed to a process running as the child without ever touching its
+/// command line — which any process of the child's can read — or a file.
+///
+/// **One at a time.** A new process inherits every inheritable handle this one holds, so a helper
+/// started while another's pipes are being made gets those too, and keeps them for as long as it
+/// runs. A message in the corner runs for `notice::LIFETIME`: started beside a screenshot, it would
+/// hold the end of that screenshot's pipe, and the picture would not arrive until it closed.
 ///
 /// The three handles the caller receives: the stdout read end, the stdin write end when asked
 /// for, and the process information. The `File`s close their pipe ends on drop; the process
@@ -467,6 +519,9 @@ fn spawn_piped_io(
     args: &str,
     with_stdin: bool,
 ) -> Result<(std::fs::File, Option<std::fs::File>, PROCESS_INFORMATION), ControlError> {
+    // Until this returns: by then the ends meant for the child are closed on this side.
+    let _starting = STARTING.lock().unwrap_or_else(|e| e.into_inner());
+
     // SAFETY: Win32 token/pipe/process FFI. Every handle acquired here is either released before
     // returning or handed to the caller, and the pipe ends the caller keeps become `File`s that
     // close on drop.

@@ -247,8 +247,8 @@ pub async fn shutdown(State(state): State<AppState>) -> Result<Json<Value>, AppE
 ///
 /// Counted in characters rather than bytes, the same way `auth`'s password length is and for the
 /// same household reason — a Dutch or Turkish sentence is not one byte per letter. Generous for a
-/// note and bounded because the box is system-modal: it appears over whatever he is doing, so a
-/// wall of text is a worse interruption than a line.
+/// note and bounded because it covers part of whatever he is doing, so a wall of text is a worse
+/// interruption than a line.
 pub const MAX_MESSAGE_CHARS: usize = 500;
 
 #[derive(Deserialize)]
@@ -266,13 +266,12 @@ pub struct MessageBody {
 /// Qustodio offers this: their parent-to-child path is entirely mediated by a screen-time request,
 /// so there is no established design to copy and no established expectation that it exists.
 ///
-/// **It reuses the notification path the enforcers already use**, which on Windows is
-/// `WTSSendMessageW` targeted at the child's session — the mechanism Microsoft documents for
-/// showing a message from a service, and the one this codebase has used since the first countdown
-/// warning. A toast in the Action Center would persist instead of vanishing, which is the better
-/// answer to "he was away from the desk", but a service in Session 0 cannot raise one without a
-/// companion process registered as a toast source; that is a project, not a parameter, and it is
-/// recorded as such rather than half-built here.
+/// **It reuses the notification path the enforcers already use**, which on Windows is a small
+/// window in the corner of the child's screen (`crate::notice`), or a message box when that cannot
+/// open. A toast in the Action Center would persist instead of vanishing, which is the better
+/// answer to "he was away from the desk", but it takes a program registered with Windows as a
+/// source of toasts at install time; that is a project, not a parameter, and it is recorded as such
+/// rather than half-built here.
 ///
 /// **The answer says whether it was shown.** `control::notify` reports whether the OS took the
 /// message, and that is the difference between *he is ignoring me* and *he is not logged in* —
@@ -1319,10 +1318,10 @@ fn raise_shadowed_by_budget(
 /// Today card shows its buttons beside. Answers with `minutes`, the amount just given (as
 /// `/api/extra-time` does), and `today_mins`, this limit's raise so far today.
 ///
-/// What it does not see: a program under two limits, its own and a spent group's say, stops at
-/// whichever is used up first, so raising the other one changes nothing for it. Telling which
-/// programs two limits share takes the enforcer's view of what is running; the README says so
-/// instead.
+/// What it does not say: a program under two limits, its own and a spent group's say, stops at
+/// whichever is used up first, so raising the other one changes nothing for it. The dashboard says
+/// so a moment later, from the `open` names in `/api/usage/today`: only the enforcer sees what is
+/// running, and it looks again as soon as this is saved.
 pub async fn app_extra(
     State(state): State<AppState>,
     Json(body): Json<AppExtraBody>,
@@ -2275,6 +2274,11 @@ pub async fn get_rules(State(state): State<AppState>) -> Json<crate::rules::Rule
 }
 
 /// `POST /api/rules` → validate, persist, and hot-apply new usage rules.
+///
+/// Answers with what the parent needs in order to know whether the save does what it looks like:
+/// `routine`, the scheduled routine in force now, whose limits apply instead of these until it
+/// ends (`null` when none is), and `gained_mins`, the most time any limit gained
+/// ([`crate::rules::Rules::minutes_gained`]), after which the dashboard says what still closes.
 pub async fn set_rules(
     State(state): State<AppState>,
     Json(new_rules): Json<crate::rules::Rules>,
@@ -2286,9 +2290,19 @@ pub async fn set_rules(
         "app_limits_count": new_rules.app_limits.len(),
         "budget_action": new_rules.budget_action,
     });
-    update_config(&state, |c| c.rules = new_rules).await?;
+    let weekday = chrono::Datelike::weekday(&crate::config::today());
+    let mut gained = 0;
+    let mut routine = None;
+    update_config(&state, |c| {
+        gained = new_rules.minutes_gained(&c.rules, weekday);
+        c.rules = new_rules;
+        routine = c.active_routine_at(crate::clock::now()).map(str::to_string);
+    })
+    .await?;
     state.audit.record("rules_change", audit_fields);
-    Ok(Json(json!({ "ok": true })))
+    Ok(Json(
+        json!({ "ok": true, "routine": routine, "gained_mins": gained }),
+    ))
 }
 
 /// `POST /api/rules/preview` → what saving these rules would do to today, without saving them.

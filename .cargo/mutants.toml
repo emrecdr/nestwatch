@@ -1,8 +1,8 @@
 # cargo-mutants configuration, read by both CI jobs (`ci.yml`'s in-diff `mutants` and
 # `mutants-weekly.yml`) and by any local run.
 #
-# The six modules below are compiled on Windows only — `#[cfg(windows)] mod ...` in `src/lib.rs` and
-# `src/control/mod.rs`. cargo-mutants does not evaluate `cfg`; its book says so plainly: "`cfg(windows)`
+# The modules below are compiled on Windows only — `#[cfg(windows)] mod ...` in `src/lib.rs`,
+# `src/control/mod.rs` and `src/notice.rs`. cargo-mutants does not evaluate `cfg`; its book says so plainly: "`cfg(windows)`
 # code will still be mutated on Unix". Every runner that mutates this crate is Linux, so a mutant
 # in these files is never compiled at all: the unchanged binary passes the tests and the mutant is
 # reported MISSED. The first full sweep (2026-10-05, at 260f4d8) found 135 such survivors out of
@@ -19,6 +19,7 @@
 exclude_globs = [
   "src/control/service_control.rs",
   "src/control/windows.rs",
+  "src/notice/window.rs",
   "src/service.rs",
   "src/session.rs",
   "src/svclock.rs",

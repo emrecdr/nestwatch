@@ -31,7 +31,7 @@ impl WindowsControl {
 /// and in every one of those cases the desired state already holds. There is nothing to recover
 /// from and nothing worth logging on a path that runs before every screenshot.
 #[allow(clippy::let_underscore_untyped)]
-fn ensure_dpi_aware() {
+pub(crate) fn ensure_dpi_aware() {
     use std::sync::Once;
     use windows::Win32::UI::HiDpi::{
         DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
